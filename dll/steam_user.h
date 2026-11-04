@@ -330,7 +330,16 @@ HAuthTicket GetAuthTicketForWebApi( const char *pchIdentity )
     GetTicketForWebApiResponse_t data = {};
     data.m_hAuthTicket = ++next_handle;
     std::vector<uint8_t> real;
-    if (gameport_read_ticket(real, pchIdentity) && real.size() <= sizeof(data.m_rgubTicket)) {
+    // What service the game asks the ticket for (the name it gives, a service such as an online login; no account data) and how it went, for the report.
+    {
+        char what[64];
+        snprintf(what, sizeof what, "web ticket asked for service: %.40s", pchIdentity ? pchIdentity : "(none)");
+        GP_NOTE(what);
+    }
+    const auto readFrom = GP_TICK();
+    const bool read = gameport_read_ticket(real, pchIdentity) && real.size() <= sizeof(data.m_rgubTicket);
+    GP_NOTE_TIMED(read ? "web ticket read from GamePort" : "web ticket NOT given by GamePort (the request fails)", GP_TICK() - readFrom);
+    if (read) {
         data.m_eResult = k_EResultOK;
         data.m_cubTicket = (int)real.size();
         memcpy(data.m_rgubTicket, real.data(), real.size());

@@ -147,6 +147,13 @@ inline void reset_LastError()
         #define PRINT_DEBUG(...)
     #endif
 #endif
+// The table of the calls a game makes (gp_calls.h) exists in the Android build only.
+#ifndef GP_NOTE
+    #define GP_NOTE(label) ((void)0)
+    #define GP_NOTE_TIMED(label, us) ((void)0)
+    #define GP_NOTE_ID(prefix, id) ((void)0)
+    #define GP_TICK() 0
+#endif
 
 // C/C++ includes
 #include <cstdint>

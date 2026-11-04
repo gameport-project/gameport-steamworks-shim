@@ -373,14 +373,20 @@ bool gameport_read_ticket(std::vector<uint8_t> &out, const char *identity);
 
 uint32 Auth_Ticket_Manager::getTicket( void *pTicket, int cbMaxTicket, uint32 *pcbTicket )
 {
-    if (cbMaxTicket < STEAM_TICKET_MIN_SIZE) return 0;
+    if (cbMaxTicket < STEAM_TICKET_MIN_SIZE) {
+        GP_NOTE("session ticket refused: the buffer asked for is under the minimum");
+        return 0;
+    }
     const int callerMax = cbMaxTicket;
     if (cbMaxTicket > STEAM_AUTH_TICKET_SIZE) cbMaxTicket = STEAM_AUTH_TICKET_SIZE;
 
     Auth_Ticket_Data ticket_data = getTicketData(pTicket, cbMaxTicket, pcbTicket );
     // A real ticket made by GamePort with the signed-in account replaces the placeholder bytes.
     std::vector<uint8_t> real;
-    if (gameport_read_ticket(real, nullptr) && (int)real.size() <= callerMax) {
+    const auto readFrom = GP_TICK();
+    const bool read = gameport_read_ticket(real, nullptr);
+    GP_NOTE_TIMED(read ? "session ticket read from GamePort" : "session ticket NOT given by GamePort (placeholder returned)", GP_TICK() - readFrom);
+    if (read && (int)real.size() <= callerMax) {
         memcpy(pTicket, real.data(), real.size());
         *pcbTicket = (uint32)real.size();
         PRINT_DEBUG("GamePort: returning the real session ticket (%zu bytes)\n", real.size());

@@ -335,6 +335,8 @@ public:
     }
 
     void addCBResult(int iCallback, void *result, unsigned int size, double timeout, bool dont_post_if_already) {
+        // Which callbacks the shim delivers to the game, by number, for the report (the table of calls, gp_calls.h).
+        GP_NOTE_ID("callback delivered, id", iCallback);
         if (dont_post_if_already) {
             for (auto & r : callbacks[iCallback].results) {
                 if (r.size() == size) {

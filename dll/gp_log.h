@@ -2,6 +2,7 @@
 // GamePort: the shim's debug lines go to logcat. A few of them repeat on every frame of a game (the callbacks the game pumps from its update loop, some forty
 // to ninety times a second): they filled the log with hundreds of lines a second and cost the game thread a write each, so they are not written.
 #ifdef GP_LOGCAT
+#include "gp_calls.h"
 #include <android/log.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -79,6 +80,8 @@ static inline bool gp_important(const char *line)
 static inline void gp_debug(const char *format, ...) __attribute__((format(printf, 1, 2)));
 static inline void gp_debug(const char *format, ...)
 {
+    // Counted first, whatever the log says: the table of calls (gp_calls.h) is what a report reads when the log was cut or the lines were left out.
+    gp_calls::hit(format);
     char line[512];
     va_list args;
     va_start(args, format);
