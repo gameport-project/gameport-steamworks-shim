@@ -20,6 +20,8 @@
 #include "appticket.h"
 
 bool gameport_read_ticket(std::vector<uint8_t> &out, const char *identity = nullptr);
+// The real encrypted app ticket, asked from Steam by GamePort; false when GamePort gives none (see gameport_launcher_config.cpp).
+bool gameport_read_encrypted_ticket(const uint8_t *userdata, int cbUserdata, std::vector<uint8_t> &out);
 
 class Steam_User :
 public ISteamUser009,
@@ -413,6 +415,19 @@ SteamAPICall_t RequestEncryptedAppTicket( void *pDataToInclude, int cbDataToIncl
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     EncryptedAppTicketResponse_t data;
 	data.m_eResult = k_EResultOK;
+
+    // The game's own service (mod.io, for its Steam sign-in) opens this ticket with the publisher's key: a placeholder cannot pass. GamePort asks Steam for the real one; without it
+    // (offline, no key for the app) the placeholder below is what the game gets, as it always was.
+    {
+        std::vector<uint8_t> real;
+        const auto readFrom = GP_TICK();
+        const bool given = gameport_read_encrypted_ticket((const uint8_t *)pDataToInclude, cbDataToInclude, real);
+        GP_NOTE_TIMED(given ? "encrypted app ticket read from GamePort" : "encrypted app ticket NOT given by GamePort (a placeholder is made)", GP_TICK() - readFrom);
+        if (given) {
+            encrypted_app_ticket.assign((const char *)real.data(), real.size());
+            return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
+        }
+    }
 
     DecryptedAppTicket ticket;
     ticket.TicketV1.Reset();

@@ -586,6 +586,48 @@ bool gameport_read_ticket(std::vector<uint8_t> &out, const char *identity)
     return ok;
 }
 
+// ---- The encrypted app ticket ----------------------------------------------------------------------------------------------------------------------------------------
+// A game that signs in to its own service with the encrypted app ticket (mod.io does, for its Steam sign-in) sends it to the service, which opens it with the key the publisher keeps
+// at Steam: the ticket this stand-in makes on its own cannot pass ("STEAM_APP_TICKET_INVALID"). The real one is asked from Steam by GamePort, through the hook, in files of their own in
+// the game's gameport folder, apart from the session ticket's: encrypted_ticket.request (an id, then what the game wants put in the ticket, in hexadecimal), answered by
+// encrypted_ticket.bin (the ticket; absent when there is none) and encrypted_ticket.ready (the same id). Not kept and not made ahead: Steam limits these requests, and a game asks once
+// for each sign-in.
+bool gameport_read_encrypted_ticket(const uint8_t *userdata, int cbUserdata, std::vector<uint8_t> &out)
+{
+    static std::mutex *one_at_a_time = new std::mutex();
+    std::lock_guard<std::mutex> guard(*one_at_a_time);
+    const std::string dir = workshop_dir();
+    if (dir.empty()) return false;
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    const std::string id = std::to_string((long long)now.tv_sec) + "-" + std::to_string((long long)now.tv_nsec);
+    std::string hex;
+    static const char digits[] = "0123456789abcdef";
+    if (userdata && cbUserdata > 0) {
+        for (int i = 0; i < cbUserdata; ++i) {
+            hex += digits[userdata[i] >> 4];
+            hex += digits[userdata[i] & 15];
+        }
+    }
+    // An answer left by an earlier request must not be taken for this one's.
+    unlink((dir + "/encrypted_ticket.ready").c_str());
+    unlink((dir + "/encrypted_ticket.bin").c_str());
+    FILE *request = fopen((dir + "/encrypted_ticket.request").c_str(), "w");
+    if (!request) return false;
+    fputs(id.c_str(), request);
+    fputc('\n', request);
+    fputs(hex.c_str(), request);
+    fclose(request);
+    for (int waited = 0; waited < 12000; waited += 50) {
+        std::vector<uint8_t> answer;
+        if (read_file_bytes(dir + "/encrypted_ticket.ready", answer) && std::string(answer.begin(), answer.end()) == id) {
+            return read_file_bytes(dir + "/encrypted_ticket.bin", out);
+        }
+        usleep(50 * 1000);
+    }
+    return false;
+}
+
 // ---- Extra contents the game asks to install ---------------------------------------------------------------------------------------------------------------------
 static std::set<uint32_t> dlc_wanted_ids;
 static std::map<uint32_t, std::pair<std::string, float>> dlc_states;
