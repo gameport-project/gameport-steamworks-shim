@@ -20,6 +20,7 @@
 #include "appticket.h"
 
 bool gameport_read_ticket(std::vector<uint8_t> &out, const char *identity = nullptr);
+const char *gameport_ticket_reason();
 // The real encrypted app ticket, asked from Steam by GamePort; false when GamePort gives none (see gameport_launcher_config.cpp).
 bool gameport_read_encrypted_ticket(const uint8_t *userdata, int cbUserdata, std::vector<uint8_t> &out);
 
@@ -339,8 +340,17 @@ HAuthTicket GetAuthTicketForWebApi( const char *pchIdentity )
         GP_NOTE(what);
     }
     const auto readFrom = GP_TICK();
-    const bool read = gameport_read_ticket(real, pchIdentity) && real.size() <= sizeof(data.m_rgubTicket);
-    GP_NOTE_TIMED(read ? "web ticket read from GamePort" : "web ticket NOT given by GamePort (the request fails)", GP_TICK() - readFrom);
+    const bool got = gameport_read_ticket(real, pchIdentity);
+    const bool fits = real.size() <= sizeof(data.m_rgubTicket);
+    const bool read = got && fits;
+    {
+        // Why it failed, said in the report (stable words, so that the same reason is counted, not listed): the developer cannot ask the player.
+        char label[260];
+        if (read) snprintf(label, sizeof label, "web ticket read from GamePort");
+        else if (got) snprintf(label, sizeof label, "web ticket NOT given: the ticket is larger than the answer can hold (the request fails)");
+        else snprintf(label, sizeof label, "web ticket NOT given by GamePort (the request fails): %.180s", gameport_ticket_reason()[0] ? gameport_ticket_reason() : "no reason known");
+        GP_NOTE_TIMED(label, GP_TICK() - readFrom);
+    }
     if (read) {
         data.m_eResult = k_EResultOK;
         data.m_cubTicket = (int)real.size();

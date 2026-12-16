@@ -370,6 +370,7 @@ Auth_Ticket_Data Auth_Ticket_Manager::getTicketData( void *pTicket, int cbMaxTic
 #define STEAM_AUTH_TICKET_SIZE 234
 
 bool gameport_read_ticket(std::vector<uint8_t> &out, const char *identity);
+const char *gameport_ticket_reason();
 
 uint32 Auth_Ticket_Manager::getTicket( void *pTicket, int cbMaxTicket, uint32 *pcbTicket )
 {
@@ -385,7 +386,12 @@ uint32 Auth_Ticket_Manager::getTicket( void *pTicket, int cbMaxTicket, uint32 *p
     std::vector<uint8_t> real;
     const auto readFrom = GP_TICK();
     const bool read = gameport_read_ticket(real, nullptr);
-    GP_NOTE_TIMED(read ? "session ticket read from GamePort" : "session ticket NOT given by GamePort (placeholder returned)", GP_TICK() - readFrom);
+    {
+        char label[260];
+        if (read) snprintf(label, sizeof label, "session ticket read from GamePort");
+        else snprintf(label, sizeof label, "session ticket NOT given by GamePort (placeholder returned): %.180s", gameport_ticket_reason()[0] ? gameport_ticket_reason() : "no reason known");
+        GP_NOTE_TIMED(label, GP_TICK() - readFrom);
+    }
     if (read && (int)real.size() <= callerMax) {
         memcpy(pTicket, real.data(), real.size());
         *pcbTicket = (uint32)real.size();

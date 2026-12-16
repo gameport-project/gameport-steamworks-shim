@@ -331,11 +331,16 @@ static bool read_file_bytes(const std::string &path, std::vector<uint8_t> &out)
     return !out.empty();
 }
 
+// Why the last ticket asked for by this thread was not given, in a few stable words (no ids, no counts), for the report. Empty when it was given.
+static thread_local std::string ticket_why_text;
+const char *gameport_ticket_reason() { return ticket_why_text.c_str(); }
+
 static bool gameport_read_ticket_blocking(std::vector<uint8_t> &out, const char *identity)
 {
+    ticket_why_text.clear();
     char cmd[256] = {0};
     FILE *f = fopen("/proc/self/cmdline", "r");
-    if (!f) return false;
+    if (!f) { ticket_why_text = "the name of the game's process could not be read"; return false; }
     size_t n = fread(cmd, 1, sizeof(cmd) - 1, f);
     fclose(f);
     cmd[n] = 0;
@@ -347,7 +352,9 @@ static bool gameport_read_ticket_blocking(std::vector<uint8_t> &out, const char 
 
     // Only ask when the hook is listening (it removes the request as soon as it sees it).
     FILE *request = fopen((dir + "/steam_ticket.request").c_str(), "w");
-    if (request) {
+    if (!request) {
+        ticket_why_text = std::string("the request could not be written in the game's gameport folder (") + strerror(errno) + ")";
+    } else {
         fputs(id.c_str(), request);
         if (identity && *identity) fprintf(request, "\n%s", identity);
         fclose(request);
@@ -355,13 +362,22 @@ static bool gameport_read_ticket_blocking(std::vector<uint8_t> &out, const char 
             std::vector<uint8_t> answer;
             if (read_file_bytes(dir + "/steam_ticket.ready", answer) && std::string(answer.begin(), answer.end()) == id) {
                 if (read_file_bytes(dir + "/steam_ticket.bin", out)) return true;
+                ticket_why_text = "the hook answered without a ticket (GamePort could not make one)";
                 break;
             }
             usleep(50 * 1000);
+            if (waited + 50 >= 10000) ticket_why_text = "the hook did not answer within 10 seconds";
         }
     }
     // No fresh ticket: whatever the hook left at launch, better than a placeholder.
-    return read_file_bytes(dir + "/steam_ticket.bin", out);
+    if (read_file_bytes(dir + "/steam_ticket.bin", out)) {
+        ticket_why_text += ticket_why_text.empty() ? "" : "; ";
+        ticket_why_text += "the ticket left at launch was used";
+        return true;
+    }
+    ticket_why_text += ticket_why_text.empty() ? "" : "; ";
+    ticket_why_text += "no ticket was left at launch either";
+    return false;
 }
 
 
