@@ -359,6 +359,7 @@ HAuthTicket GetAuthTicketForWebApi( const char *pchIdentity )
         data.m_eResult = k_EResultFail;
         data.m_cubTicket = 0;
     }
+    GP_TT_ISSUED("GetAuthTicketForWebApi", pchIdentity != nullptr ? pchIdentity : "(none)", data.m_hAuthTicket, read ? (int)real.size() : 0, read ? real.data() : nullptr, read ? "real" : "failed", (int)data.m_eResult);
     callbacks->addCBResult(data.k_iCallback, &data, sizeof(data), 0.05);
     return data.m_hAuthTicket;
 }
@@ -378,6 +379,7 @@ void EndAuthSession( CSteamID steamID )
 {
     PRINT_DEBUG("Steam_User::EndAuthSession\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    GP_TT_PLAIN("EndAuthSession", -1, 0);
 
     ticket_manager->endAuth(steamID);
 }
@@ -387,6 +389,7 @@ void CancelAuthTicket( HAuthTicket hAuthTicket )
 {
     PRINT_DEBUG("Steam_User::CancelAuthTicket\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    GP_TT_HANDLE("CancelAuthTicket", hAuthTicket, 1);
 
     ticket_manager->cancelTicket(hAuthTicket);
 }
@@ -433,6 +436,7 @@ SteamAPICall_t RequestEncryptedAppTicket( void *pDataToInclude, int cbDataToIncl
         const auto readFrom = GP_TICK();
         const bool given = gameport_read_encrypted_ticket((const uint8_t *)pDataToInclude, cbDataToInclude, real);
         GP_NOTE_TIMED(given ? "encrypted app ticket read from GamePort" : "encrypted app ticket NOT given by GamePort (a placeholder is made)", GP_TICK() - readFrom);
+        GP_TT_ISSUED("RequestEncryptedAppTicket", nullptr, 0, given ? (int)real.size() : 0, given ? real.data() : nullptr, given ? "real" : "placeholder", (int)data.m_eResult);
         if (given) {
             encrypted_app_ticket.assign((const char *)real.data(), real.size());
             return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
@@ -486,15 +490,17 @@ bool GetEncryptedAppTicket( void *pTicket, int cbMaxTicket, uint32 *pcbTicket )
     PRINT_DEBUG("Steam_User::GetEncryptedAppTicket %i\n", cbMaxTicket);
     unsigned int ticket_size = encrypted_app_ticket.size();
     if (!cbMaxTicket) {
-        if (!pcbTicket) return false;
+        if (!pcbTicket) { GP_TT_PLAIN("GetEncryptedAppTicket", (int)ticket_size, 0); return false; }
         *pcbTicket = ticket_size;
+        GP_TT_PLAIN("GetEncryptedAppTicket", (int)ticket_size, 1);
         return true;
     }
 
-    if (!pTicket) return false;
-    if (ticket_size > cbMaxTicket) return false;
+    if (!pTicket) { GP_TT_PLAIN("GetEncryptedAppTicket", (int)ticket_size, 0); return false; }
+    if (ticket_size > cbMaxTicket) { GP_TT_PLAIN("GetEncryptedAppTicket", (int)ticket_size, 0); return false; }
     encrypted_app_ticket.copy((char *)pTicket, cbMaxTicket);
     if (pcbTicket) *pcbTicket = ticket_size;
+    GP_TT_ISSUED("GetEncryptedAppTicket", nullptr, 0, (int)ticket_size, pTicket, ticket_size > 0 ? "stored" : "empty", 1);
 
     return true;
 }

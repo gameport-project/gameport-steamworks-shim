@@ -3,6 +3,7 @@
 // to ninety times a second): they filled the log with hundreds of lines a second and cost the game thread a write each, so they are not written.
 #ifdef GP_LOGCAT
 #include "gp_calls.h"
+#include "gp_ticket_trace.h"
 #include <android/log.h>
 #include <stdarg.h>
 #include <stdio.h>

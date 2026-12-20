@@ -1739,6 +1739,7 @@ void Steam_Client::UnregisterCallResult( class CCallbackBase *pCallback, SteamAP
 void Steam_Client::RunCallbacks(bool runClientCB, bool runGameserverCB)
 {
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    GP_TT_ALIVE();
     if (!background_keepalive.joinable()) background_keepalive = std::thread(background_thread, this);
 
     network->Run();

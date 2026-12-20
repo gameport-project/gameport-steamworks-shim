@@ -376,6 +376,7 @@ uint32 Auth_Ticket_Manager::getTicket( void *pTicket, int cbMaxTicket, uint32 *p
 {
     if (cbMaxTicket < STEAM_TICKET_MIN_SIZE) {
         GP_NOTE("session ticket refused: the buffer asked for is under the minimum");
+        GP_TT_ISSUED("GetAuthSessionTicket", nullptr, 0, 0, nullptr, "refused-buffer", 0);
         return 0;
     }
     const int callerMax = cbMaxTicket;
@@ -392,12 +393,14 @@ uint32 Auth_Ticket_Manager::getTicket( void *pTicket, int cbMaxTicket, uint32 *p
         else snprintf(label, sizeof label, "session ticket NOT given by GamePort (placeholder returned): %.180s", gameport_ticket_reason()[0] ? gameport_ticket_reason() : "no reason known");
         GP_NOTE_TIMED(label, GP_TICK() - readFrom);
     }
-    if (read && (int)real.size() <= callerMax) {
+    const bool givenReal = read && (int)real.size() <= callerMax;
+    if (givenReal) {
         memcpy(pTicket, real.data(), real.size());
         *pcbTicket = (uint32)real.size();
         PRINT_DEBUG("GamePort: returning the real session ticket (%zu bytes)\n", real.size());
     }
     uint32 ttt = ticket_data.number;
+    GP_TT_ISSUED("GetAuthSessionTicket", nullptr, ttt, pcbTicket != nullptr ? (int)*pcbTicket : -1, pTicket, givenReal ? "real" : "placeholder", ttt != 0 ? 1 : 0);
     GetAuthSessionTicketResponse_t data;
     data.m_hAuthTicket = ttt;
     data.m_eResult = k_EResultOK;
@@ -461,7 +464,8 @@ bool Auth_Ticket_Manager::SendUserConnectAndAuthenticate( uint32 unIPClient, con
 
 EBeginAuthSessionResult Auth_Ticket_Manager::beginAuth(const void *pAuthTicket, int cbAuthTicket, CSteamID steamID )
 {
-    if (cbAuthTicket < STEAM_TICKET_MIN_SIZE) return k_EBeginAuthSessionResultInvalidTicket;
+    if (cbAuthTicket < STEAM_TICKET_MIN_SIZE) { GP_TT_PLAIN("BeginAuthSession", cbAuthTicket, (int)k_EBeginAuthSessionResultInvalidTicket); return k_EBeginAuthSessionResultInvalidTicket; }
+    GP_TT_PLAIN("BeginAuthSession", cbAuthTicket, 0);
 
     Auth_Ticket_Data data;
     uint64 id;

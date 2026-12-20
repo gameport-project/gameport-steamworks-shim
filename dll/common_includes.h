@@ -154,6 +154,13 @@ inline void reset_LastError()
     #define GP_NOTE_ID(prefix, id) ((void)0)
     #define GP_TICK() 0
 #endif
+// The trace of the tickets (gp_ticket_trace.h) exists in the Android build only.
+#ifndef GP_TT_ALIVE
+    #define GP_TT_ALIVE() ((void)0)
+    #define GP_TT_ISSUED(call, identity, handle, bytes, data, source, result) ((void)0)
+    #define GP_TT_HANDLE(call, handle, result) ((void)0)
+    #define GP_TT_PLAIN(call, bytes, result) ((void)0)
+#endif
 
 // C/C++ includes
 #include <cstdint>
