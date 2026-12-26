@@ -221,6 +221,10 @@ public:
 
 	/// steamID of the game server - invalid if it's doesn't have one (old server, or not connected to Steam)
 	CSteamID m_steamID;
+
+	// Read by the games built with SteamMatchMakingServers003 (Steamworks SDK 1.65)
+	int m_nCurrentFriendCount;									///< count of friends currently on server
+	int m_nTotalFriendCount;									///< total count of friends who have played on server
 };
 
 
@@ -230,6 +234,7 @@ inline gameserveritem_t::gameserveritem_t()
 	m_bHadSuccessfulResponse = m_bDoNotRefresh = m_bPassword = m_bSecure = false;
 	m_nPing = m_nAppID = m_nPlayers = m_nMaxPlayers = m_nBotPlayers = m_ulTimeLastPlayed = m_nServerVersion = 0;
 	m_szGameTags[0] = 0;
+	m_nCurrentFriendCount = m_nTotalFriendCount = 0;
 }
 
 inline const char* gameserveritem_t::GetName() const

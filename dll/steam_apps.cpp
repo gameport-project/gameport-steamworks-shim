@@ -144,12 +144,14 @@ bool Steam_Apps::BGetDLCDataByIndex( int iDLC, AppId_t *pAppID, bool *pbAvailabl
     if (pAppID) *pAppID = appid;
     if (pbAvailable) *pbAvailable = available;
     if (pchName && cchNameBufferSize > 0) {
+        // A name longer than the buffer is cut, always with its end mark: the game reads it as a string.
         if (cchNameBufferSize > name.size()) {
             cchNameBufferSize = name.size();
-            pchName[cchNameBufferSize] = 0;
+        } else {
+            --cchNameBufferSize;
         }
+        pchName[cchNameBufferSize] = 0;
 
-        //TODO: should pchName be null terminated if the size is smaller or equal to the name size?
         memcpy(pchName, name.data(), cchNameBufferSize);
     }
 
@@ -395,6 +397,11 @@ bool Steam_Apps::GetBetaInfo( int iBetaIndex, uint32 *punFlags, uint32 *punBuild
         pchDescription[cchDescription - 1] = 0;
     }
     return true;
+}
+
+bool Steam_Apps::GetBetaInfo( int iBetaIndex, uint32 *punFlags, uint32 *punBuildID, char *pchBetaName, int cchBetaName, char *pchDescription, int cchDescription )
+{
+    return GetBetaInfo(iBetaIndex, punFlags, punBuildID, pchBetaName, cchBetaName, pchDescription, cchDescription, nullptr);
 }
 
 // Steam answers true to an empty name (tested by others on a real client); a game that asks for another branch is refused, since none is installed.

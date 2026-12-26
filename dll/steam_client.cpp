@@ -559,6 +559,8 @@ ISteamMatchmakingServers *Steam_Client::GetISteamMatchmakingServers( HSteamUser 
 
     if (strcmp(pchVersion, "SteamMatchMakingServers001") == 0) {
         return (ISteamMatchmakingServers *)(void *)(ISteamMatchmakingServers001 *)steam_matchmaking_servers;
+    } else if (strcmp(pchVersion, "SteamMatchMakingServers003") == 0) {
+        return (ISteamMatchmakingServers *)(void *)(ISteamMatchmakingServers003 *)steam_matchmaking_servers;
     } else if (strcmp(pchVersion, STEAMMATCHMAKINGSERVERS_INTERFACE_VERSION) == 0) {
         return steam_matchmaking_servers;
     } else {

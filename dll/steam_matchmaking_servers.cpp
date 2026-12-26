@@ -441,6 +441,22 @@ HServerQuery Steam_Matchmaking_Servers::ServerRules( uint32 unIP, uint16 usPort,
 }
 
 
+// Request the list of friends that have played on this server. Which friends played where is not known here: the list is given empty, as gbe_fork does.
+HServerQuery Steam_Matchmaking_Servers::ServerFriends( uint32 unIP, uint16 usPort, ISteamMatchmakingServerFriendsResponse *pRequestServersResponse )
+{
+    PRINT_DEBUG("ServerFriends %hhu.%hhu.%hhu.%hhu:%hu\n", ((unsigned char *)&unIP)[3], ((unsigned char *)&unIP)[2], ((unsigned char *)&unIP)[1], ((unsigned char *)&unIP)[0], usPort);
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    Steam_Matchmaking_Servers_Direct_IP_Request r;
+    r.id = new_server_query();
+    r.ip = unIP;
+    r.port = usPort;
+    r.friends_response = pRequestServersResponse;
+    r.created = std::chrono::high_resolution_clock::now();
+    direct_ip_requests.push_back(r);
+    return r.id;
+}
+
+
 // Cancel an outstanding Ping/Players/Rules query from above.  You should call this to cancel
 // any in-progress requests before destructing a callback object that may have been passed 
 // to one of the above calls to avoid crashing when callbacks occur.
@@ -572,6 +588,7 @@ void Steam_Matchmaking_Servers::RunCallbacks()
         //TODO: player response
         if (r.players_response) r.players_response->PlayersRefreshComplete();
         if (r.ping_response) r.ping_response->ServerFailedToRespond();
+        if (r.friends_response) r.friends_response->FriendsRefreshComplete();
     }
 }
 

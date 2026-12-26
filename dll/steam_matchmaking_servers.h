@@ -29,6 +29,7 @@ struct Steam_Matchmaking_Servers_Direct_IP_Request {
 	ISteamMatchmakingRulesResponse *rules_response = NULL;
 	ISteamMatchmakingPlayersResponse *players_response = NULL;
 	ISteamMatchmakingPingResponse *ping_response = NULL;
+	ISteamMatchmakingServerFriendsResponse *friends_response = NULL;
 };
 
 struct Steam_Matchmaking_Servers_Gameserver {
@@ -46,7 +47,8 @@ struct Steam_Matchmaking_Request {
 };
 
 class Steam_Matchmaking_Servers : public ISteamMatchmakingServers,
-public ISteamMatchmakingServers001
+public ISteamMatchmakingServers001,
+public ISteamMatchmakingServers003
 {
     class Settings *settings;
     class Networking *network;
@@ -212,6 +214,9 @@ public:
 
 	// Request the list of rules that the server is running (See ISteamGameServer::SetKeyValue() to set the rules server side)
 	HServerQuery ServerRules( uint32 unIP, uint16 usPort, ISteamMatchmakingRulesResponse *pRequestServersResponse ); 
+
+	// Request the list of friends that have played on this server (SteamMatchMakingServers003)
+	HServerQuery ServerFriends( uint32 unIP, uint16 usPort, ISteamMatchmakingServerFriendsResponse *pRequestServersResponse );
 
 	// Cancel an outstanding Ping/Players/Rules query from above.  You should call this to cancel
 	// any in-progress requests before destructing a callback object that may have been passed 

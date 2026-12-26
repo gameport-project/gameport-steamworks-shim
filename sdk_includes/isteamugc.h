@@ -457,6 +457,8 @@ struct ItemInstalled_t
 	enum { k_iCallback = k_iSteamUGCCallbacks + 5 };
 	AppId_t m_unAppID;
 	PublishedFileId_t m_nPublishedFileId;
+	UGCHandle_t m_hLegacyContent;	// this and the next one were added by later SDKs, always 0 here
+	uint64 m_unManifestID;
 };
 
 

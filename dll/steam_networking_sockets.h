@@ -1036,6 +1036,8 @@ EResult GetConnectionRealTimeStatus( HSteamNetConnection hConn, SteamNetConnecti
         pStatus->m_flOutBytesPerSec = 0.0;
         pStatus->m_flInPacketsPerSec = 0.0;
         pStatus->m_flInBytesPerSec = 0.0;
+        pStatus->m_cbPendingUnreliable = 0;
+        pStatus->m_cbPendingReliable = 0;
         pStatus->m_cbSentUnackedReliable = 0.0;
         pStatus->m_usecQueueTime = 0.0;
 

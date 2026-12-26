@@ -114,6 +114,8 @@ public:
     // STEAMAPPS_INTERFACE_VERSION009 (Steamworks SDK 1.64 and later). The beta branches: the only one this shim knows is "public", the one it answers for in GetCurrentBetaName.
     int GetNumBetas( int *pnAvailable, int *pnPrivate );
     bool GetBetaInfo( int iBetaIndex, uint32 *punFlags, uint32 *punBuildID, char *pchBetaName, int cchBetaName, char *pchDescription, int cchDescription, uint32 *punLastUpdated );
+    // The same in STEAMAPPS_INTERFACE_VERSION008, which does not have the last parameter.
+    bool GetBetaInfo( int iBetaIndex, uint32 *punFlags, uint32 *punBuildID, char *pchBetaName, int cchBetaName, char *pchDescription, int cchDescription );
     bool SetActiveBeta( const char *pchBetaName );
     void SetGamePerformanceSetting( EGamePerformanceSetting setting );
     void SetGameRenderResolution( uint32 unWidth, uint32 unHeight );
