@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "base.h"
+#include "gp_lobby_filter.h"
 
 #define SEND_LOBBY_RATE 5.0
 
@@ -84,6 +85,9 @@ public ISteamMatchmaking
     int filter_max_results;
     std::vector<struct Filter_Values> filter_values_copy;
     int filter_max_results_copy;
+    // The values to be close to, in the order asked, and the free places wanted: for the next search, then for the one going on.
+    std::vector<std::pair<std::string, int>> filter_near, filter_near_copy;
+    int filter_slots = 0, filter_slots_copy = 0;
     std::vector<CSteamID> filtered_lobbies;
     std::chrono::high_resolution_clock::time_point lobby_last_search;
     SteamAPICall_t search_call_api_id;
@@ -413,9 +417,14 @@ SteamAPICall_t RequestLobbyList()
     filtered_lobbies.clear();
     lobby_last_search = std::chrono::high_resolution_clock::now();
     filter_values_copy = filter_values;
-    filter_max_results_copy = filter_max_results;
+    // Below zero is no limit of the game's own.
+    filter_max_results_copy = filter_max_results < 0 ? FILTER_MAX_DEFAULT : filter_max_results;
     filter_values.clear();
     filter_max_results = FILTER_MAX_DEFAULT;
+    filter_near_copy.swap(filter_near);
+    filter_near.clear();
+    filter_slots_copy = filter_slots;
+    filter_slots = 0;
     searching = true;
     if (search_call_api_id) callback_results->rmCallBack(search_call_api_id, NULL);
     search_call_api_id = callback_results->reserveCallResult();
@@ -437,7 +446,7 @@ void RequestLobbyList_OLD()
 void AddRequestLobbyListStringFilter( const char *pchKeyToMatch, const char *pchValueToMatch, ELobbyComparison eComparisonType )
 {
     PRINT_DEBUG("AddRequestLobbyListStringFilter %s %s %i\n", pchKeyToMatch, pchValueToMatch, eComparisonType);
-    if (!pchValueToMatch) return;
+    if (!pchKeyToMatch || !pchValueToMatch) return;
 
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     struct Filter_Values fv;
@@ -453,6 +462,7 @@ void AddRequestLobbyListStringFilter( const char *pchKeyToMatch, const char *pch
 void AddRequestLobbyListNumericalFilter( const char *pchKeyToMatch, int nValueToMatch, ELobbyComparison eComparisonType )
 {
     PRINT_DEBUG("AddRequestLobbyListNumericalFilter %s %i %i\n", pchKeyToMatch, nValueToMatch, eComparisonType);
+    if (!pchKeyToMatch) return;
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     struct Filter_Values fv;
     fv.key = std::string(pchKeyToMatch);
@@ -467,9 +477,9 @@ void AddRequestLobbyListNumericalFilter( const char *pchKeyToMatch, int nValueTo
 void AddRequestLobbyListNearValueFilter( const char *pchKeyToMatch, int nValueToBeCloseTo )
 {
     PRINT_DEBUG("AddRequestLobbyListNearValueFilter %s %u\n", pchKeyToMatch, nValueToBeCloseTo);
+    if (!pchKeyToMatch) return;
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-
-    
+    filter_near.emplace_back(pchKeyToMatch, nValueToBeCloseTo);
 }
 
 // returns only lobbies with the specified number of slots available
@@ -477,8 +487,7 @@ void AddRequestLobbyListFilterSlotsAvailable( int nSlotsAvailable )
 {
     PRINT_DEBUG("AddRequestLobbyListFilterSlotsAvailable %i\n", nSlotsAvailable);
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-
-    
+    filter_slots = nSlotsAvailable;
 }
 
 // sets the distance for which we should search for lobbies (based on users IP address to location map on the Steam backed)
@@ -1215,6 +1224,41 @@ bool SetLinkedLobby( CSteamID steamIDLobby, CSteamID steamIDLobbyDependent )
     return false;
 }
 
+// The game is told, once, how many lobbies were found: the closest to what it asked for first.
+void finish_search()
+{
+    if (!filter_near_copy.empty()) {
+        std::vector<std::pair<std::vector<long long>, CSteamID>> ranked;
+        for (const CSteamID &id : filtered_lobbies) {
+            Lobby *lobby = get_lobby(id);
+            std::vector<long long> far;
+            for (const auto &near : filter_near_copy) {
+                long long found = 0;
+                bool known = false;
+                if (lobby) {
+                    auto value = caseinsensitive_find(lobby->values(), near.first);
+                    known = value != lobby->values().end() && gp_lobby::number(value->second, found);
+                }
+                far.push_back(gp_lobby::distance(known, gp_lobby::as_asked(found), near.second));
+            }
+            ranked.emplace_back(std::move(far), id);
+        }
+        std::stable_sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        filtered_lobbies.clear();
+        for (const auto &one : ranked) {
+            if ((long long)filtered_lobbies.size() >= filter_max_results_copy) break;
+            filtered_lobbies.push_back(one.second);
+        }
+    }
+
+    LobbyMatchList_t data;
+    data.m_nLobbiesMatching = filtered_lobbies.size();
+    callback_results->addCallResult(search_call_api_id, data.k_iCallback, &data, sizeof(data));
+    callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
+    searching = false;
+    search_call_api_id = 0;
+}
+
 void RunBackground()
 {
     remove_lobbies();
@@ -1239,41 +1283,12 @@ void RunCallbacks()
                 PRINT_DEBUG("%s:%s/%i %u %i\n", f.key.c_str(), f.value_string.c_str(), f.value_int, f.is_int, f.eComparisonType);
                 auto value = caseinsensitive_find(l.values(), f.key);
                 if (value != l.values().end()) {
-                    //TODO: eComparisonType
                     if (!f.is_int) {
-                        PRINT_DEBUG("Compare Values %s %s\n", value->second.c_str(), f.value_string.c_str());
-                        if (f.eComparisonType == k_ELobbyComparisonEqual) {
-                            if (value->second == f.value_string) {
-                                PRINT_DEBUG("Equal\n");
-                                //use = use;
-                            } else {
-                                PRINT_DEBUG("Not Equal\n");
-                                use = false;
-                            }
-                        }
+                        if (!gp_lobby::compare(std::string(value->second), f.eComparisonType, f.value_string)) use = false;
                     } else {
-                        try {
-                            PRINT_DEBUG("%s\n", value->second.c_str());
-                            int compare_to = 0;
-                            //TODO: check if this is how real steam behaves
-                            if (value->second.size()) {
-                                compare_to = std::stoll(value->second, 0, 0);
-                            }
-                            PRINT_DEBUG("Compare Values %i %i\n", compare_to, f.value_int);
-                            if (f.eComparisonType == k_ELobbyComparisonEqual) {
-                                if (compare_to == f.value_int) {
-                                    PRINT_DEBUG("Equal\n");
-                                    //use = use;
-                                } else {
-                                    PRINT_DEBUG("Not Equal\n");
-                                    use = false;
-                                }
-                            }
-                        } catch (...) {
-                            //Same case as if the key is not in the lobby?
-                            use = false;
-                        }
-                        //TODO: add more comparisons
+                        long long found = 0;
+                        // A text that is no number matches nothing.
+                        if (!gp_lobby::number(value->second, found) || !gp_lobby::compare(gp_lobby::as_asked(found), f.eComparisonType, f.value_int)) use = false;
                     }
                 } else {
                     PRINT_DEBUG("Compare Key not in lobby\n");
@@ -1284,27 +1299,21 @@ void RunCallbacks()
                 }
             }
 
+            if (use && !gp_lobby::has_room(l.member_limit(), l.members_size(), filter_slots_copy)) use = false;
+
             PRINT_DEBUG("Lobby %llu use %u\n", l.room_id(), use);
             if (use) PUSH_BACK_IF_NOT_IN(filtered_lobbies, (uint64)l.room_id());
-            if (filtered_lobbies.size() >= filter_max_results_copy) {
-                searching = false;
-                LobbyMatchList_t data;
-                data.m_nLobbiesMatching = filtered_lobbies.size();
-                callback_results->addCallResult(search_call_api_id, data.k_iCallback, &data, sizeof(data));
-                callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
-                search_call_api_id = 0;
+            // The closest ones can only be told once all have been seen.
+            if (filter_near_copy.empty() && (long long)filtered_lobbies.size() >= filter_max_results_copy) {
+                finish_search();
+                break;
             }
         }
     }
 
     if (searching && check_timedout(lobby_last_search, LOBBY_SEARCH_TIMEOUT)) {
         PRINT_DEBUG("LOBBY_SEARCH_TIMEOUT %zu\n", filtered_lobbies.size());
-        LobbyMatchList_t data;
-        data.m_nLobbiesMatching = filtered_lobbies.size();
-        callback_results->addCallResult(search_call_api_id, data.k_iCallback, &data, sizeof(data));
-        callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
-        searching = false;
-        search_call_api_id = 0;
+        finish_search();
     }
 
     auto g = std::begin(pending_joins);

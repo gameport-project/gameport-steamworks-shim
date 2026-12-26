@@ -19,6 +19,7 @@
 #define __INCLUDED_STEAM_FRIENDS_H__
 
 #include "base.h"
+#include "gp_known_people.h"
 #include "../overlay_experimental/steam_overlay.h"
 #include "gameport_workshop.h"
 #ifdef GP_LOGCAT
@@ -305,6 +306,7 @@ const char *GetFriendPersonaName( CSteamID steamIDFriend )
     } else {
         Friend *f = find_friend(steamIDFriend);
         if (f) name = f->name().c_str();
+        else if (const char *known = gp_people::names().find(steamIDFriend.ConvertToUint64())) name = known;
     }
 
     return name;

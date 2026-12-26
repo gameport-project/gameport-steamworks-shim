@@ -29,12 +29,14 @@ OUT=/tmp/gp-shim-build/lib
 mkdir -p "$OBJ" "$OUT"
 rm -f "$OBJ"/*.o
 cd "$SRC"
-for f in dll/*.cpp dll/net.pb.cc; do
-  [[ "$f" == "dll/wrap.cpp" ]] && continue
-  out="$OBJ/$(basename "$f" | sed 's/\.[^.]*$/.o/')"
-  "$CXX" -c -fPIC -o "$out" "$f" -Idll -I"$PB_INC" -I"$ABSL_INC" -I"$UTF8_INC" -I"$OPUS_INC" \
+compile() {
+  "$CXX" -c -fPIC -o "$OBJ/$(basename "$1" | sed 's/\.[^.]*$/.o/')" "$1" -Idll -I"$PB_INC" -I"$ABSL_INC" -I"$UTF8_INC" -I"$OPUS_INC" \
     -g0 -ffile-prefix-map="$SRC=gameport-steamworks-shim" -ffile-prefix-map="$GP_PROTOBUF_SRC=protobuf" -ffile-prefix-map="$HOME=~" -Wno-return-type -Wno-format -std=c++17 -DEMU_RELEASE_BUILD -DSTEAMCLIENT_DLL -DGP_LOGCAT -DGP_VOICE
-done
+}
+export -f compile
+export CXX SRC OBJ PB_INC ABSL_INC UTF8_INC OPUS_INC GP_PROTOBUF_SRC
+# A few files at a time; one that does not compile stops the build.
+ls dll/*.cpp dll/net.pb.cc | grep -v '^dll/wrap.cpp$' | xargs -P "${GP_JOBS:-4}" -I{} bash -c 'compile "$1" || exit 255' _ {}
 echo "compiled $(ls "$OBJ"/*.o | wc -l) objects"
 
 ABSL_LIBS=()

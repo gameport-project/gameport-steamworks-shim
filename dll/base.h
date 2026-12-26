@@ -66,6 +66,8 @@ struct Steam_Call_Result {
     }
 
     bool timed_out() {
+        // GamePort: the answer comes from outside (a long download), and whoever reserved it always gives it or drops it.
+        if (reserved && keep) return false;
         return check_timedout(created, STEAM_CALLRESULT_TIMEOUT);
     }
 
@@ -86,6 +88,7 @@ struct Steam_Call_Result {
     std::vector<char> result;
     bool to_delete = false;
     bool reserved = false;
+    bool keep = false;
     std::chrono::high_resolution_clock::time_point created;
     double run_in;
     bool run_call_completed_cb;
@@ -111,6 +114,13 @@ class SteamCallResults {
     std::vector<struct Steam_Call_Result> callresults;
     std::vector<class CCallbackBase *> completed_callbacks;
     void (*cb_all)(std::vector<char> result, int callback) = nullptr;
+
+    static void release(struct Steam_Call_Result &kept) {
+        kept.api_call = 0;
+        kept.keep = false;
+        kept.to_delete = true;
+        kept.callbacks.clear();
+    }
 
 public:
     void addCallCompleted(class CCallbackBase *cb) {
@@ -206,6 +216,30 @@ public:
         res.reserved = true;
         callresults.push_back(res);
         return callresults.back().api_call;
+    }
+
+    // GamePort: same as reserveCallResult, for an answer that can take longer than a call result lives. It must end with finishKept or dropKept.
+    SteamAPICall_t reserveKept() {
+        SteamAPICall_t api_call = reserveCallResult();
+        callresults.back().keep = true;
+        return api_call;
+    }
+
+    // Gives the answer of a call made with reserveKept. It takes its place after what was posted before it, so a game hears of the last piece of a download before its end.
+    // The old place is only marked: runCallResults may be going through the list.
+    void finishKept(SteamAPICall_t api_call, int iCallback, void *result, unsigned int size) {
+        auto kept = std::find_if(callresults.begin(), callresults.end(), [api_call](struct Steam_Call_Result const& item) { return item.api_call == api_call && item.keep; });
+        if (kept == callresults.end()) return;
+        struct Steam_Call_Result res = Steam_Call_Result(api_call, iCallback, result, size, DEFAULT_CB_TIMEOUT, true);
+        res.callbacks = kept->callbacks;
+        release(*kept);
+        callresults.push_back(res);
+    }
+
+    // The answer of a call made with reserveKept will never come (the game let go of what it asked).
+    void dropKept(SteamAPICall_t api_call) {
+        auto kept = std::find_if(callresults.begin(), callresults.end(), [api_call](struct Steam_Call_Result const& item) { return item.api_call == api_call && item.keep; });
+        if (kept != callresults.end()) release(*kept);
     }
 
     SteamAPICall_t addCallResult(int iCallback, void *result, unsigned int size, double timeout=DEFAULT_CB_TIMEOUT, bool run_call_completed_cb=true) {

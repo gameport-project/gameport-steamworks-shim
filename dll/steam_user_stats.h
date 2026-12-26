@@ -20,6 +20,9 @@
 
 #include "base.h"
 #include "../overlay_experimental/steam_overlay.h"
+#include "gp_hook_calls.h"
+#include "gp_known_people.h"
+#include "gameport_workshop.h"
 
 struct Steam_Leaderboard_Score {
     CSteamID steam_id;
@@ -32,6 +35,28 @@ struct Steam_Leaderboard {
     ELeaderboardSortMethod sort_method;
     ELeaderboardDisplayType display_type;
     Steam_Leaderboard_Score self_score;
+    bool may_create = false; // the game asked for it to be made when it is not there
+    int steam_entries = -1; // how many Steam said there are, -1 when it was not asked or did not say
+};
+
+// GamePort: the real boards are on Steam. What a game asks of them goes to GamePort through the hook (gp_hook_calls.h), when the player lets achievements and scores go to Steam.
+// Until the answer the call waits; without one, the board of this device answers as it always did.
+struct Steam_Board_Row {
+    LeaderboardEntry_t entry = {};
+    std::vector<int32> details;
+};
+
+enum Steam_Board_Ask { BOARD_FIND, BOARD_CREATE, BOARD_UPLOAD, BOARD_READ };
+
+struct Steam_Board_Call {
+    std::string call;
+    SteamAPICall_t api_call = 0;
+    Steam_Board_Ask ask = BOARD_FIND;
+    std::string name;
+    SteamLeaderboard_t board = 0;
+    bool self_only_locally = false;   // the row of the player is what this device can answer with
+    LeaderboardScoreUploaded_t local = {}; // the answer of this device to an upload
+    std::chrono::high_resolution_clock::time_point asked_at;
 };
 
 struct achievement_trigger {
@@ -82,6 +107,14 @@ private:
     class Steam_Overlay* overlay;
 
     std::vector<struct Steam_Leaderboard> leaderboards;
+    class RunEveryRunCB *run_every_runcb;
+    std::vector<Steam_Board_Call> board_calls;
+    std::map<SteamLeaderboardEntries_t, std::vector<Steam_Board_Row>> board_rows; // what Steam gave, by the handle told to the game
+    SteamLeaderboardEntries_t last_rows = (SteamLeaderboardEntries_t)1 << 32;     // above every handle of a board of this device
+    std::chrono::high_resolution_clock::time_point boards_off_at;
+    bool boards_off = false;
+    std::chrono::high_resolution_clock::time_point boards_away_at;
+    bool boards_away = false;
     std::vector<std::string> newly_earned; // earned since the last StoreStats, which tells the game about each
 
     nlohmann::json defined_achievements;
@@ -192,6 +225,161 @@ std::vector<Steam_Leaderboard_Score> load_leaderboard_scores(std::string name)
     return out;
 }
 
+#define BOARD_WAIT_SECONDS 12.0
+#define BOARD_ROWS_KEPT 32
+
+static void run_boards(void *object)
+{
+    ((Steam_User_Stats *)object)->look_at_boards();
+}
+
+// Asks GamePort. The call the game waits on, or 0 when this device has to answer by itself.
+SteamAPICall_t ask_board(Steam_Board_Call asked, const gp_hook::Fields &more)
+{
+    // The player said no a moment ago: not asked again at each call.
+    if (boards_off && !check_timedout(boards_off_at, 60.0)) return 0;
+    boards_off = false;
+    // Steam could not be reached a moment ago: a game that goes through its boards one after the other does not wait for each. A score is always given, GamePort keeps it for later.
+    if (boards_away && check_timedout(boards_away_at, 60.0)) boards_away = false;
+    if (boards_away && asked.ask != BOARD_UPLOAD) return 0;
+
+    static const char *names[] = {"find", "create", "upload", "read"};
+    gp_hook::Fields fields;
+    fields.add("ask", names[asked.ask]);
+    fields.add("name", asked.name);
+    if (asked.board) {
+        fields.add("sort", (long long)leaderboards[asked.board - 1].sort_method);
+        fields.add("display", (long long)leaderboards[asked.board - 1].display_type);
+        fields.add("make", leaderboards[asked.board - 1].may_create ? 1LL : 0LL);
+    }
+    asked.call = gp_hook::calls().ask("board", gp_hook::Fields::parse(fields.text() + more.text()));
+    if (asked.call.empty()) return 0;
+    asked.api_call = callback_results->reserveKept();
+    asked.asked_at = std::chrono::high_resolution_clock::now();
+    board_calls.push_back(asked);
+    return asked.api_call;
+}
+
+void look_at_boards()
+{
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    for (size_t i = 0; i < board_calls.size();) {
+        gp_hook::Fields answer;
+        const bool came = gp_hook::calls().answer(board_calls[i].call, "done", answer);
+        if (!came && !check_timedout(board_calls[i].asked_at, BOARD_WAIT_SECONDS)) { ++i; continue; }
+
+        const Steam_Board_Call asked = board_calls[i];
+        board_calls.erase(board_calls.begin() + i);
+        if (came) {
+            gp_hook::calls().forget(asked.call);
+        } else if (asked.ask != BOARD_UPLOAD) {
+            // A score goes on to Steam even when the game stopped waiting.
+            gp_hook::calls().cancel(asked.call);
+        }
+        const std::string result = came ? answer.get("result") : "late";
+        if (result == "off") { boards_off = true; boards_off_at = std::chrono::high_resolution_clock::now(); }
+        boards_away = result != "ok" && result != "none" && result != "refused" && result != "sent" && result != "off";
+        if (boards_away) boards_away_at = std::chrono::high_resolution_clock::now();
+        static const char *names[] = {"find", "find or create", "upload", "read"};
+        gameport_trace("leaderboard '%s': %s -> %s", asked.name.c_str(), names[asked.ask], result.c_str());
+        board_answered(asked, result, answer);
+    }
+}
+
+void board_answered(const Steam_Board_Call &asked, const std::string &result, const gp_hook::Fields &answer)
+{
+    const bool good = result == "ok";
+    if (asked.ask == BOARD_FIND || asked.ask == BOARD_CREATE) {
+        LeaderboardFindResult_t data = {};
+        if (good) {
+            const auto sort = (ELeaderboardSortMethod)answer.number("sort"), known = asked.board ? leaderboards[asked.board - 1].sort_method : k_ELeaderboardSortMethodNone;
+            const auto display = (ELeaderboardDisplayType)answer.number("display");
+            data.m_hSteamLeaderboard = open_leaderboard(asked.name, sort, display);
+            Steam_Leaderboard &board = leaderboards[data.m_hSteamLeaderboard - 1];
+            // Steam knows how its board is sorted, whatever the game asked for.
+            board.sort_method = sort ? sort : known;
+            if (display) board.display_type = display;
+            board.steam_entries = (int)answer.number("entries");
+        } else if (result != "none") {
+            data.m_hSteamLeaderboard = asked.board ? asked.board : local_leaderboard(asked.name);
+        }
+        // "none": Steam has no board of this name, and the game is told so, as on Steam.
+        data.m_bLeaderboardFound = !!data.m_hSteamLeaderboard;
+        callback_results->finishKept(asked.api_call, data.k_iCallback, &data, sizeof(data));
+        return;
+    }
+
+    Steam_Leaderboard &board = leaderboards[asked.board - 1];
+    if (good && answer.number("entries", -1) >= 0) board.steam_entries = (int)answer.number("entries");
+
+    if (asked.ask == BOARD_UPLOAD) {
+        LeaderboardScoreUploaded_t data = asked.local;
+        if (good) {
+            data.m_bScoreChanged = answer.number("changed") != 0;
+            data.m_nGlobalRankNew = (int)answer.number("rank");
+            data.m_nGlobalRankPrevious = (int)answer.number("before");
+        }
+        callback_results->finishKept(asked.api_call, data.k_iCallback, &data, sizeof(data));
+        return;
+    }
+
+    LeaderboardScoresDownloaded_t data = {};
+    data.m_hSteamLeaderboard = asked.board;
+    if (good) {
+        std::vector<Steam_Board_Row> rows;
+        for (auto &text : answer.every("row")) {
+            // A row is a set of its own: player, rank, score, content attached, name, and each detail.
+            const gp_hook::Fields one = gp_hook::Fields::parse(text);
+            Steam_Board_Row row;
+            const uint64 id = strtoull(one.get("id").c_str(), nullptr, 10);
+            row.entry.m_steamIDUser = CSteamID(id);
+            row.entry.m_nGlobalRank = (int32)one.number("rank");
+            row.entry.m_nScore = (int32)one.number("score");
+            row.entry.m_hUGC = strtoull(one.get("ugc", "18446744073709551615").c_str(), nullptr, 10);
+            for (auto &detail : one.every("detail")) row.details.push_back((int32)strtol(detail.c_str(), nullptr, 10));
+            row.entry.m_cDetails = (int32)row.details.size();
+            gp_people::names().add(id, one.get("name"));
+            rows.push_back(row);
+        }
+        data.m_hSteamLeaderboardEntries = ++last_rows;
+        data.m_cEntryCount = (int)rows.size();
+        board_rows[last_rows] = rows;
+        // Steam lets go of them once read; a game that reads them later than that is served too, for a while.
+        while (board_rows.size() > BOARD_ROWS_KEPT) board_rows.erase(board_rows.begin());
+    } else {
+        data.m_hSteamLeaderboardEntries = asked.board;
+        data.m_cEntryCount = asked.self_only_locally && board.self_score.steam_id.IsValid();
+    }
+    callback_results->finishKept(asked.api_call, data.k_iCallback, &data, sizeof(data));
+}
+
+// The board of this name, as this device alone knows it: one the settings describe, any one when they allow it, or one already open. 0 when there is none.
+unsigned int local_leaderboard(const std::string &name)
+{
+    auto described = settings->getLeaderboards();
+    auto board = described.find(name);
+    if (board != described.end()) return open_leaderboard(name, board->second.sort_method, board->second.display_type);
+    if (settings->createUnknownLeaderboards()) return open_leaderboard(name, k_ELeaderboardSortMethodDescending, k_ELeaderboardDisplayTypeNumeric);
+    return find_leaderboard(name);
+}
+
+// The board of this name on this device, made when it is not there, with the score kept from earlier.
+unsigned int open_leaderboard(const std::string &name, ELeaderboardSortMethod sort_method, ELeaderboardDisplayType display_type)
+{
+    unsigned int leader = find_leaderboard(name);
+    if (leader) return leader;
+
+    struct Steam_Leaderboard leaderboard;
+    leaderboard.name = name;
+    leaderboard.sort_method = sort_method;
+    leaderboard.display_type = display_type;
+    for (auto &s : load_leaderboard_scores(name)) {
+        if (s.steam_id == settings->get_local_steam_id()) leaderboard.self_score = s;
+    }
+    leaderboards.push_back(leaderboard);
+    return leaderboards.size();
+}
+
 std::string get_value_for_language(nlohmann::json &json, std::string key, std::string language)
 {
     auto x = json.find(key);
@@ -229,15 +417,22 @@ std::string get_value_for_language(nlohmann::json &json, std::string key, std::s
 }
 
 public:
-Steam_User_Stats(Settings *settings, Local_Storage *local_storage, class SteamCallResults *callback_results, class SteamCallBacks *callbacks, Steam_Overlay* overlay):
+~Steam_User_Stats()
+{
+    run_every_runcb->remove(&Steam_User_Stats::run_boards, this);
+}
+
+Steam_User_Stats(Settings *settings, Local_Storage *local_storage, class SteamCallResults *callback_results, class SteamCallBacks *callbacks, Steam_Overlay* overlay, class RunEveryRunCB *run_every_runcb):
     settings(settings),
     local_storage(local_storage),
     callback_results(callback_results),
     callbacks(callbacks),
     defined_achievements(nlohmann::json::object()),
     user_achievements(nlohmann::json::object()),
-    overlay(overlay)
+    overlay(overlay),
+    run_every_runcb(run_every_runcb)
 {
+    run_every_runcb->add(&Steam_User_Stats::run_boards, this);
     load_achievements_db(); // achievements db
     load_achievements(); // achievements per user
 
@@ -842,23 +1037,14 @@ SteamAPICall_t FindOrCreateLeaderboard( const char *pchLeaderboardName, ELeaderb
         return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
     }
 
-    unsigned int leader = find_leaderboard(pchLeaderboardName);
-    if (!leader) {
-        struct Steam_Leaderboard leaderboard;
-        leaderboard.name = std::string(pchLeaderboardName);
-        leaderboard.sort_method = eLeaderboardSortMethod;
-        leaderboard.display_type = eLeaderboardDisplayType;
+    unsigned int leader = open_leaderboard(pchLeaderboardName, eLeaderboardSortMethod, eLeaderboardDisplayType);
+    leaderboards[leader - 1].may_create = true;
 
-        std::vector<Steam_Leaderboard_Score> scores = load_leaderboard_scores(pchLeaderboardName);
-        for (auto &s : scores) {
-            if (s.steam_id == settings->get_local_steam_id()) {
-                leaderboard.self_score = s;
-            }
-        }
-
-        leaderboards.push_back(leaderboard);
-        leader = leaderboards.size();
-    }
+    Steam_Board_Call asked;
+    asked.ask = BOARD_CREATE;
+    asked.name = pchLeaderboardName;
+    asked.board = leader;
+    if (SteamAPICall_t call = ask_board(asked, gp_hook::Fields())) return call;
 
     LeaderboardFindResult_t data;
     data.m_hSteamLeaderboard = leader;
@@ -881,18 +1067,16 @@ SteamAPICall_t FindLeaderboard( const char *pchLeaderboardName )
         return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
     }
 
-    auto settings_Leaderboards = settings->getLeaderboards();
-    if (settings_Leaderboards.count(pchLeaderboardName)) {
-        auto config = settings_Leaderboards[pchLeaderboardName];
-        return FindOrCreateLeaderboard(pchLeaderboardName, config.sort_method, config.display_type);
-    } else if (settings->createUnknownLeaderboards()) {
-        return FindOrCreateLeaderboard(pchLeaderboardName, k_ELeaderboardSortMethodDescending, k_ELeaderboardDisplayTypeNumeric);
-    } else {
-        LeaderboardFindResult_t data;
-        data.m_hSteamLeaderboard = find_leaderboard(pchLeaderboardName);;
-        data.m_bLeaderboardFound = !!data.m_hSteamLeaderboard;
-        return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
-    }
+    Steam_Board_Call asked;
+    asked.ask = BOARD_FIND;
+    asked.name = pchLeaderboardName;
+    asked.board = find_leaderboard(pchLeaderboardName);
+    if (SteamAPICall_t call = ask_board(asked, gp_hook::Fields())) return call;
+
+    LeaderboardFindResult_t data;
+    data.m_hSteamLeaderboard = local_leaderboard(pchLeaderboardName);
+    data.m_bLeaderboardFound = !!data.m_hSteamLeaderboard;
+    return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
 }
 
 
@@ -913,6 +1097,7 @@ int GetLeaderboardEntryCount( SteamLeaderboard_t hSteamLeaderboard )
     PRINT_DEBUG("GetLeaderboardEntryCount\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     if (hSteamLeaderboard > leaderboards.size() || hSteamLeaderboard <= 0) return 0;
+    if (leaderboards[hSteamLeaderboard - 1].steam_entries >= 0) return leaderboards[hSteamLeaderboard - 1].steam_entries;
     return leaderboards[hSteamLeaderboard - 1].self_score.steam_id.IsValid() ? 1 : 0;
 }
 
@@ -952,6 +1137,17 @@ SteamAPICall_t DownloadLeaderboardEntries( SteamLeaderboard_t hSteamLeaderboard,
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     if (hSteamLeaderboard > leaderboards.size() || hSteamLeaderboard <= 0) return k_uAPICallInvalid; //might return callresult even if hSteamLeaderboard is invalid
 
+    Steam_Board_Call asked;
+    asked.ask = BOARD_READ;
+    asked.name = leaderboards[hSteamLeaderboard - 1].name;
+    asked.board = hSteamLeaderboard;
+    asked.self_only_locally = true;
+    gp_hook::Fields fields;
+    fields.add("request", (long long)eLeaderboardDataRequest);
+    fields.add("from", (long long)nRangeStart);
+    fields.add("to", (long long)nRangeEnd);
+    if (SteamAPICall_t call = ask_board(asked, fields)) return call;
+
     LeaderboardScoresDownloaded_t data;
     data.m_hSteamLeaderboard = hSteamLeaderboard;
     data.m_hSteamLeaderboardEntries = hSteamLeaderboard;
@@ -977,6 +1173,16 @@ SteamAPICall_t DownloadLeaderboardEntriesForUsers( SteamLeaderboard_t hSteamLead
             get_for_current_id = true;
         }
     }
+
+    Steam_Board_Call asked;
+    asked.ask = BOARD_READ;
+    asked.name = leaderboards[hSteamLeaderboard - 1].name;
+    asked.board = hSteamLeaderboard;
+    asked.self_only_locally = get_for_current_id;
+    gp_hook::Fields fields;
+    fields.add("request", (long long)k_ELeaderboardDataRequestUsers);
+    for (int i = 0; i < cUsers && i < 100; ++i) fields.add("user", std::to_string(prgUsers[i].ConvertToUint64()));
+    if (cUsers > 0) if (SteamAPICall_t call = ask_board(asked, fields)) return call;
 
     LeaderboardScoresDownloaded_t data;
     data.m_hSteamLeaderboard = hSteamLeaderboard;
@@ -1004,6 +1210,14 @@ bool GetDownloadedLeaderboardEntry( SteamLeaderboardEntries_t hSteamLeaderboardE
 {
     PRINT_DEBUG("GetDownloadedLeaderboardEntry\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    auto rows = board_rows.find(hSteamLeaderboardEntries);
+    if (rows != board_rows.end()) {
+        if (!pLeaderboardEntry || index < 0 || (size_t)index >= rows->second.size()) return false;
+        const Steam_Board_Row &row = rows->second[index];
+        *pLeaderboardEntry = row.entry;
+        for (int i = 0; pDetails && i < (int)row.details.size() && i < cDetailsMax; ++i) pDetails[i] = row.details[i];
+        return true;
+    }
     if (hSteamLeaderboardEntries > leaderboards.size() || hSteamLeaderboardEntries <= 0) return false;
     if (index != 0 || !pLeaderboardEntry) return false;
 
@@ -1065,6 +1279,18 @@ SteamAPICall_t UploadLeaderboardScore( SteamLeaderboard_t hSteamLeaderboard, ELe
     data.m_bScoreChanged = changed;
     data.m_nGlobalRankNew = 1;
     data.m_nGlobalRankPrevious = 0;
+
+    Steam_Board_Call asked;
+    asked.ask = BOARD_UPLOAD;
+    asked.name = leaderboards[hSteamLeaderboard - 1].name;
+    asked.board = hSteamLeaderboard;
+    asked.local = data;
+    gp_hook::Fields fields;
+    fields.add("method", (long long)eLeaderboardUploadScoreMethod);
+    fields.add("score", (long long)nScore);
+    for (int i = 0; pScoreDetails && i < cScoreDetailsCount && i < k_cLeaderboardDetailsMax; ++i) fields.add("detail", (long long)pScoreDetails[i]);
+    if (SteamAPICall_t call = ask_board(asked, fields)) return call;
+
     return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
 }
 

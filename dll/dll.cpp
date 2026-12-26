@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #define STEAM_API_FUNCTIONS_IMPL
+#include "gp_steam_host.h"
 #include "dll.h"
 
 #ifdef GP_LOGCAT
@@ -1018,6 +1019,7 @@ SteamMasterServerUpdater
 
 STEAMCLIENT_API steam_bool Steam_BGetCallback( HSteamPipe hSteamPipe, CallbackMsg_t *pCallbackMsg )
 {
+    GP_PASS_ON("Steam_BGetCallback", steam_bool(HSteamPipe, CallbackMsg_t *), hSteamPipe, pCallbackMsg);
     PRINT_DEBUG("%s %i\n", __FUNCTION__, hSteamPipe);
     SteamAPI_ManualDispatch_Init();
     Steam_Client *steam_client = get_steam_client();
@@ -1027,208 +1029,246 @@ STEAMCLIENT_API steam_bool Steam_BGetCallback( HSteamPipe hSteamPipe, CallbackMs
 
 STEAMCLIENT_API void Steam_FreeLastCallback( HSteamPipe hSteamPipe )
 {
+    GP_PASS_ON("Steam_FreeLastCallback", void(HSteamPipe), hSteamPipe);
     PRINT_DEBUG("%s %i\n", __FUNCTION__, hSteamPipe);
     SteamAPI_ManualDispatch_FreeLastCallback( hSteamPipe );
 }
 
 STEAMCLIENT_API steam_bool Steam_GetAPICallResult( HSteamPipe hSteamPipe, SteamAPICall_t hSteamAPICall, void* pCallback, int cubCallback, int iCallbackExpected, bool* pbFailed )
 {
+    GP_PASS_ON("Steam_GetAPICallResult", steam_bool(HSteamPipe, SteamAPICall_t, void*, int, int, bool*), hSteamPipe, hSteamAPICall, pCallback, cubCallback, iCallbackExpected, pbFailed);
     PRINT_DEBUG("Steam_GetAPICallResult %i %llu %i %i\n", hSteamPipe, hSteamAPICall, cubCallback, iCallbackExpected);
     return SteamAPI_ManualDispatch_GetAPICallResult(hSteamPipe, hSteamAPICall, pCallback, cubCallback, iCallbackExpected, pbFailed);
 }
 
 STEAMCLIENT_API void *CreateInterface( const char *pName, int *pReturnCode )
 {
+    GP_PASS_ON("CreateInterface", void *(const char *, int *), pName, pReturnCode);
     PRINT_DEBUG("CreateInterface %s %p\n", pName, pReturnCode);
     return create_client_interface(pName);
 }
 
 STEAMCLIENT_API void Breakpad_SteamMiniDumpInit( uint32 a, const char *b, const char *c )
 {
+    GP_PASS_ON("Breakpad_SteamMiniDumpInit", void(uint32, const char *, const char *), a, b, c);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Breakpad_SteamSetAppID( uint32 unAppID )
 {
+    GP_PASS_ON("Breakpad_SteamSetAppID", void(uint32), unAppID);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Breakpad_SteamSetSteamID( uint64 ulSteamID )
 {
+    GP_PASS_ON("Breakpad_SteamSetSteamID", void(uint64), ulSteamID);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Breakpad_SteamWriteMiniDumpSetComment( const char *pchMsg )
 {
+    GP_PASS_ON("Breakpad_SteamWriteMiniDumpSetComment", void(const char *), pchMsg);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Breakpad_SteamWriteMiniDumpUsingExceptionInfoWithBuildId( int a, int b )
 {
+    GP_PASS_ON("Breakpad_SteamWriteMiniDumpUsingExceptionInfoWithBuildId", void(int, int), a, b);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API bool Steam_BConnected( HSteamUser hUser, HSteamPipe hSteamPipe )
 {
+    GP_PASS_ON("Steam_BConnected", bool(HSteamUser, HSteamPipe), hUser, hSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return true;
 }
 
 STEAMCLIENT_API bool Steam_BLoggedOn( HSteamUser hUser, HSteamPipe hSteamPipe )
 {
+    GP_PASS_ON("Steam_BLoggedOn", bool(HSteamUser, HSteamPipe), hUser, hSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return true;
 }
 
 STEAMCLIENT_API bool Steam_BReleaseSteamPipe( HSteamPipe hSteamPipe )
 {
+    GP_PASS_ON("Steam_BReleaseSteamPipe", bool(HSteamPipe), hSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API HSteamUser Steam_ConnectToGlobalUser( HSteamPipe hSteamPipe )
 {
+    GP_PASS_ON("Steam_ConnectToGlobalUser", HSteamUser(HSteamPipe), hSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return 0;
 }
 
 STEAMCLIENT_API HSteamUser Steam_CreateGlobalUser( HSteamPipe *phSteamPipe )
 {
+    GP_PASS_ON("Steam_CreateGlobalUser", HSteamUser(HSteamPipe *), phSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return 0;
 }
 
 STEAMCLIENT_API HSteamUser Steam_CreateLocalUser( HSteamPipe *phSteamPipe, EAccountType eAccountType )
 {
+    GP_PASS_ON("Steam_CreateLocalUser", HSteamUser(HSteamPipe *, EAccountType), phSteamPipe, eAccountType);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return 0;
 }
 
 STEAMCLIENT_API HSteamPipe Steam_CreateSteamPipe()
 {
+    GP_PASS_ON("Steam_CreateSteamPipe", HSteamPipe());
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return 0;
 }
 
 STEAMCLIENT_API bool Steam_GSBLoggedOn( void *phSteamHandle )
 {
+    GP_PASS_ON("Steam_GSBLoggedOn", bool(void *), phSteamHandle);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API bool Steam_GSBSecure( void *phSteamHandle)
 {
+    GP_PASS_ON("Steam_GSBSecure", bool(void *), phSteamHandle);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API bool Steam_GSGetSteam2GetEncryptionKeyToSendToNewClient( void *phSteamHandle, void *pvEncryptionKey, uint32 *pcbEncryptionKey, uint32 cbMaxEncryptionKey )
 {
+    GP_PASS_ON("Steam_GSGetSteam2GetEncryptionKeyToSendToNewClient", bool(void *, void *, uint32 *, uint32), phSteamHandle, pvEncryptionKey, pcbEncryptionKey, cbMaxEncryptionKey);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API uint64 Steam_GSGetSteamID()
 {
+    GP_PASS_ON("Steam_GSGetSteamID", uint64());
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return 0;
 }
 
 STEAMCLIENT_API void Steam_GSLogOff( void *phSteamHandle )
 {
+    GP_PASS_ON("Steam_GSLogOff", void(void *), phSteamHandle);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Steam_GSLogOn( void *phSteamHandle )
 {
+    GP_PASS_ON("Steam_GSLogOn", void(void *), phSteamHandle);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API bool Steam_GSRemoveUserConnect( void *phSteamHandle, uint32 unUserID )
 {
+    GP_PASS_ON("Steam_GSRemoveUserConnect", bool(void *, uint32), phSteamHandle, unUserID);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API bool Steam_GSSendSteam2UserConnect( void *phSteamHandle, uint32 unUserID, const void *pvRawKey, uint32 unKeyLen, uint32 unIPPublic, uint16 usPort, const void *pvCookie, uint32 cubCookie )
 {
+    GP_PASS_ON("Steam_GSSendSteam2UserConnect", bool(void *, uint32, const void *, uint32, uint32, uint16, const void *, uint32), phSteamHandle, unUserID, pvRawKey, unKeyLen, unIPPublic, usPort, pvCookie, cubCookie);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API bool Steam_GSSendSteam3UserConnect( void *phSteamHandle, uint64 steamID, uint32 unIPPublic, const void *pvCookie, uint32 cubCookie )
 {
+    GP_PASS_ON("Steam_GSSendSteam3UserConnect", bool(void *, uint64, uint32, const void *, uint32), phSteamHandle, steamID, unIPPublic, pvCookie, cubCookie);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API bool Steam_GSSendUserDisconnect( void *phSteamHandle, uint64 ulSteamID, uint32 unUserID )
 {
+    GP_PASS_ON("Steam_GSSendUserDisconnect", bool(void *, uint64, uint32), phSteamHandle, ulSteamID, unUserID);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API bool Steam_GSSendUserStatusResponse( void *phSteamHandle, uint64 ulSteamID, int nSecondsConnected, int nSecondsSinceLast )
 {
+    GP_PASS_ON("Steam_GSSendUserStatusResponse", bool(void *, uint64, int, int), phSteamHandle, ulSteamID, nSecondsConnected, nSecondsSinceLast);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API bool Steam_GSSetServerType( void *phSteamHandle, int32 nAppIdServed, uint32 unServerFlags, uint32 unGameIP, uint32 unGamePort, const char *pchGameDir, const char *pchVersion )
 {
+    GP_PASS_ON("Steam_GSSetServerType", bool(void *, int32, uint32, uint32, uint32, const char *, const char *), phSteamHandle, nAppIdServed, unServerFlags, unGameIP, unGamePort, pchGameDir, pchVersion);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API void Steam_GSSetSpawnCount( void *phSteamHandle, uint32 ucSpawn )
 {
+    GP_PASS_ON("Steam_GSSetSpawnCount", void(void *, uint32), phSteamHandle, ucSpawn);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API bool Steam_GSUpdateStatus( void *phSteamHandle, int cPlayers, int cPlayersMax, int cBotPlayers, const char *pchServerName, const char *pchMapName )
 {
+    GP_PASS_ON("Steam_GSUpdateStatus", bool(void *, int, int, int, const char *, const char *), phSteamHandle, cPlayers, cPlayersMax, cBotPlayers, pchServerName, pchMapName);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return false;
 }
 
 STEAMCLIENT_API void* Steam_GetGSHandle( HSteamUser hUser, HSteamPipe hSteamPipe )
 {
+    GP_PASS_ON("Steam_GetGSHandle", void*(HSteamUser, HSteamPipe), hUser, hSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return NULL;
 }
 
 STEAMCLIENT_API int Steam_InitiateGameConnection( HSteamUser hUser, HSteamPipe hSteamPipe, void *pBlob, int cbMaxBlob, uint64 steamID, int nGameAppID, uint32 unIPServer, uint16 usPortServer, bool bSecure )
 {
+    GP_PASS_ON("Steam_InitiateGameConnection", int(HSteamUser, HSteamPipe, void *, int, uint64, int, uint32, uint16, bool), hUser, hSteamPipe, pBlob, cbMaxBlob, steamID, nGameAppID, unIPServer, usPortServer, bSecure);
     PRINT_DEBUG("%s\n", __FUNCTION__);
     return 0;
 }
 
 STEAMCLIENT_API void Steam_LogOff( HSteamUser hUser, HSteamPipe hSteamPipe )
 {
+    GP_PASS_ON("Steam_LogOff", void(HSteamUser, HSteamPipe), hUser, hSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Steam_LogOn( HSteamUser hUser, HSteamPipe hSteamPipe, uint64 ulSteamID )
 {
+    GP_PASS_ON("Steam_LogOn", void(HSteamUser, HSteamPipe, uint64), hUser, hSteamPipe, ulSteamID);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Steam_ReleaseThreadLocalMemory(bool thread_exit)
 {
+    // Called at the end of any thread: never what decides who answers the game.
+    if (gp_host::passes()) GP_PASS_ON("Steam_ReleaseThreadLocalMemory", void(bool), thread_exit);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Steam_ReleaseUser( HSteamPipe hSteamPipe, HSteamUser hUser )
 {
+    GP_PASS_ON("Steam_ReleaseUser", void(HSteamPipe, HSteamUser), hSteamPipe, hUser);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Steam_SetLocalIPBinding( uint32 unIP, uint16 usLocalPort )
 {
+    GP_PASS_ON("Steam_SetLocalIPBinding", void(uint32, uint16), unIP, usLocalPort);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
 STEAMCLIENT_API void Steam_TerminateGameConnection( HSteamUser hUser, HSteamPipe hSteamPipe, uint32 unIPServer, uint16 usPortServer )
 {
+    GP_PASS_ON("Steam_TerminateGameConnection", void(HSteamUser, HSteamPipe, uint32, uint16), hUser, hSteamPipe, unIPServer, usPortServer);
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }

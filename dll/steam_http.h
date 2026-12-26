@@ -16,13 +16,42 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "base.h"
+#include "gp_hook_calls.h"
 
-
+// GamePort: the requests are made by the hook, in the same process (gp_hook_calls.h). A file of the game's settings folder still answers in place of a site,
+// and without the hook a request fails at once.
 struct Steam_Http_Request {
-	HTTPRequestHandle handle;
-	uint64 context_value;
+	HTTPRequestHandle handle = 0;
+	uint64 context_value = 0;
 
-	std::string response;
+	std::string response; // the local file that answers, if any
+
+	EHTTPMethod method = k_EHTTPMethodInvalid;
+	std::string url;
+	std::vector<std::pair<std::string, std::string>> headers, params;
+	bool has_body = false;
+	std::string body, body_type, agent;
+	uint32 activity_timeout = 60; // seconds
+	uint32 total_timeout = 0;     // milliseconds, 0 for none
+	HTTPCookieContainerHandle cookies = 0;
+
+	bool sent = false, streaming = false, finished = false, timed_out = false;
+	std::string call; // what the hook knows it by
+	SteamAPICall_t api_call = 0;
+	bool taken = false, has_head = false;
+	std::chrono::high_resolution_clock::time_point moved_at; // when something of the answer last came
+	unsigned long long seen = 0;
+	std::chrono::high_resolution_clock::time_point sent_at;
+	std::vector<std::pair<std::string, std::string>> answer_headers;
+	int status = 0;
+	long long expected = -1;
+	unsigned long long received = 0; // the whole answer once finished, what the game was told of before
+};
+
+struct Steam_Http_Cookies {
+	HTTPCookieContainerHandle handle = 0;
+	bool keeps_answers = false;
+	std::vector<std::string> set; // host, page and cookie, a line each
 };
 
 class Steam_HTTP :
@@ -35,11 +64,24 @@ public ISteamHTTP
     class SteamCallResults *callback_results;
     class SteamCallBacks *callbacks;
 
+	class RunEveryRunCB *run_every_runcb;
+
 	std::vector<Steam_Http_Request> requests;
+	std::vector<Steam_Http_Cookies> containers;
+	std::chrono::high_resolution_clock::time_point looked;
+
+	Steam_Http_Request *unsent(HTTPRequestHandle hRequest);
+	bool send(HTTPRequestHandle hRequest, SteamAPICall_t *pCallHandle, bool streaming);
+	bool ask(Steam_Http_Request &request);
+	void look();
+	void look_at(Steam_Http_Request &request);
+	void finish(Steam_Http_Request &request, bool answered);
+	static void run(void *object);
 
 	Steam_Http_Request *get_request(HTTPRequestHandle hRequest);
 public:
-	Steam_HTTP(class Settings *settings, class Networking *network, class SteamCallResults *callback_results, class SteamCallBacks *callbacks);
+	Steam_HTTP(class Settings *settings, class Networking *network, class SteamCallResults *callback_results, class SteamCallBacks *callbacks, class RunEveryRunCB *run_every_runcb);
+	~Steam_HTTP();
 
 	// Initializes a new HTTP request, returning a handle to use in further operations on it.  Requires
 	// the method (GET or POST) and the absolute URL for the request.  Both http and https are supported,
