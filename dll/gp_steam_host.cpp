@@ -28,6 +28,12 @@ constexpr int CONNECTED = 101, CONNECT_FAILED = 102;
 // How long the game waits at its first call, from the moment the client was announced, and how long the sign-in may take within that.
 constexpr int GAME_WAITS_SECONDS = 15, LICENCE_SECONDS = 4;
 
+// A silence shorter than this says nothing of Steam: the client was started late, and the game stopped waiting.
+constexpr int SILENCE_SECONDS = 5;
+
+// Why the client does not answer the game, for GamePort (SteamHost.reason in the hook has the same numbers).
+enum Failure { NO_FAILURE = 0, NOT_STARTED = 1, REFUSED = 2, NO_ANSWER = 3, LATE = 4, NOT_LISTED = 5 };
+
 enum State { NONE, COMING, READY, FAILED };
 
 struct Order {
@@ -47,6 +53,7 @@ void *client = nullptr;
 bool decided = false, started = false;
 std::atomic<bool> passes_on{false};
 std::atomic<bool> stop{false};
+std::atomic<int> failure{NO_FAILURE}, refusal{0};
 
 void set(State next)
 {
@@ -91,6 +98,7 @@ public:
 // What went wrong, or null once the player is signed in and the client is handed over.
 const char *run(Order &order)
 {
+    failure = NOT_STARTED;
     // Kept for the whole run: the client can read the certificates again when it connects again.
     setenv("STEAM_SSL_CERT_FILE", order.certificates.c_str(), 1);
     std::unique_ptr<Environment> home(new Environment("HOME", order.home));
@@ -132,10 +140,14 @@ const char *run(Order &order)
     void *client_user = method<void *(*)(void *, int32_t, int32_t)>(engine, ENGINE_GET_USER)(engine, user, pipe);
     if (!client_user) return "no user interface";
     // The game stopped waiting meanwhile: nobody is signed in for nothing.
-    if (stop) return "it was not ready in time for the game";
+    if (stop) {
+        failure = LATE;
+        return "it was not ready in time for the game";
+    }
     method<int (*)(void *, const char *, const char *)>(client_user, USER_SET_LOGIN_TOKEN)(client_user, order.token.c_str(), order.account.c_str());
     wipe(order.token);
     method<int (*)(void *, uint64_t)>(client_user, USER_LOG_ON)(client_user, order.steam_id);
+    const auto asked_at = std::chrono::steady_clock::now();
 
     auto look = [&](int &refused) {
         method<void (*)(void *)>(engine, ENGINE_RUN_FRAME)(engine);
@@ -169,6 +181,7 @@ const char *run(Order &order)
                 const bool owned = subscribed(client_user, order.app_id);
                 if (owned || std::chrono::steady_clock::now() - signed_in_at > std::chrono::seconds(LICENCE_SECONDS)) {
                     if (!owned) {
+                        failure = NOT_LISTED;
                         method<void (*)(void *)>(client_user, USER_LOG_OFF)(client_user);
                         return "Steam does not list the game among those of the account";
                     }
@@ -199,6 +212,9 @@ const char *run(Order &order)
     }
     // Only one of the two answers the game: the client leaves Steam.
     const bool was_refused = refused != 0;
+    if (was_refused) refusal = refused;
+    // Signed in, or asked a moment ago: Steam did not stay silent, the game stopped waiting first.
+    failure = was_refused ? REFUSED : in || std::chrono::steady_clock::now() - asked_at < std::chrono::seconds(SILENCE_SECONDS) ? LATE : NO_ANSWER;
     method<void (*)(void *)>(client_user, USER_LOG_OFF)(client_user);
     for (int i = 0; i < 40; ++i) { look(refused); usleep(15000); }
     return was_refused ? "Steam refused the session" : "Steam did not answer in time for the game";
@@ -292,6 +308,10 @@ extern "C" JNIEXPORT void JNICALL Java_app_gameport_hook_SteamHost_expect(JNIEnv
 extern "C" JNIEXPORT void JNICALL Java_app_gameport_hook_SteamHost_giveUp(JNIEnv *env, jclass, jstring why) { gp_host::give_up(text(env, why).c_str()); }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_app_gameport_hook_SteamHost_outcome(JNIEnv *, jclass) { return gp_host::outcome() ? JNI_TRUE : JNI_FALSE; }
+
+extern "C" JNIEXPORT jint JNICALL Java_app_gameport_hook_SteamHost_failure(JNIEnv *, jclass) { return failure; }
+
+extern "C" JNIEXPORT jint JNICALL Java_app_gameport_hook_SteamHost_refusal(JNIEnv *, jclass) { return refusal; }
 
 extern "C" JNIEXPORT void JNICALL Java_app_gameport_hook_SteamHost_start(JNIEnv *env, jclass, jstring folder, jstring home, jstring certificates, jstring token, jstring account, jlong steam_id, jint app_id)
 {
