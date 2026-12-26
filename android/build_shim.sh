@@ -5,7 +5,8 @@
 #
 # Usage: ANDROID_NDK=<ndk> GP_PROTOBUF_SRC=<protobuf v35.1 sources> android/build_shim.sh
 # (GP_PROTOBUF_BUILD, default /tmp/pb-android-build, is where protobuf and Abseil are built for Android:
-# android/build_protobuf.sh does it, and this script runs it when that folder has no library.)
+# android/build_protobuf.sh does it, and this script runs it when that folder has no library. GP_OPUS_BUILD, default
+# /tmp/opus-android-build, is the same for Opus, which Steam's voice packets need: android/build_opus.sh.)
 set -euo pipefail
 ndk="${ANDROID_NDK:?set ANDROID_NDK to an Android NDK folder}"
 : "${GP_PROTOBUF_SRC:?set GP_PROTOBUF_SRC to a protobuf v35.1 source checkout (temporary until the shim has its own CMake build)}"
@@ -14,6 +15,9 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 
 PB_BUILD="${GP_PROTOBUF_BUILD:-/tmp/pb-android-build}"
 [[ -f "$PB_BUILD/libprotobuf-lite.a" ]] || "$SRC/android/build_protobuf.sh"
+OPUS_BUILD="${GP_OPUS_BUILD:-/tmp/opus-android-build}"
+OPUS_INC="${XDG_CACHE_HOME:-$HOME/.cache}/gameport/opus-1.5.2/include"
+[[ -f "$OPUS_BUILD/libopus.a" && -f "$OPUS_INC/opus.h" ]] || "$SRC/android/build_opus.sh"
 CXX="$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/bin | head -1)/aarch64-linux-android29-clang++"
 PB="${GP_PROTOBUF_BUILD:-/tmp/pb-android-build}"
 PB_INC="$GP_PROTOBUF_SRC/src"
@@ -28,8 +32,8 @@ cd "$SRC"
 for f in dll/*.cpp dll/net.pb.cc; do
   [[ "$f" == "dll/wrap.cpp" ]] && continue
   out="$OBJ/$(basename "$f" | sed 's/\.[^.]*$/.o/')"
-  "$CXX" -c -fPIC -o "$out" "$f" -Idll -I"$PB_INC" -I"$ABSL_INC" -I"$UTF8_INC" \
-    -g0 -ffile-prefix-map="$SRC=gameport-steamworks-shim" -ffile-prefix-map="$GP_PROTOBUF_SRC=protobuf" -ffile-prefix-map="$HOME=~" -Wno-return-type -Wno-format -std=c++17 -DEMU_RELEASE_BUILD -DSTEAMCLIENT_DLL -DGP_LOGCAT
+  "$CXX" -c -fPIC -o "$out" "$f" -Idll -I"$PB_INC" -I"$ABSL_INC" -I"$UTF8_INC" -I"$OPUS_INC" \
+    -g0 -ffile-prefix-map="$SRC=gameport-steamworks-shim" -ffile-prefix-map="$GP_PROTOBUF_SRC=protobuf" -ffile-prefix-map="$HOME=~" -Wno-return-type -Wno-format -std=c++17 -DEMU_RELEASE_BUILD -DSTEAMCLIENT_DLL -DGP_LOGCAT -DGP_VOICE
 done
 echo "compiled $(ls "$OBJ"/*.o | wc -l) objects"
 
@@ -44,6 +48,7 @@ while IFS= read -r lib; do ABSL_LIBS+=("$lib"); done < <(find "$PB/_deps/absl-bu
   "$PB/third_party/utf8_range/libutf8_range.a" \
   "${ABSL_LIBS[@]}" \
   -Wl,--end-group \
+  "$OPUS_BUILD/libopus.a" -Wl,--exclude-libs,libopus.a \
   -llog -landroid -lm -ldl
 
 echo "shim linked OK"

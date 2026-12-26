@@ -16,13 +16,14 @@ What GamePort changed:
 - it answers the newer `SteamClient023` interface and a no-op `SteamTimeline`, which games built with recent SDKs ask for;
 - the AppID, the data folder and the player's identity come from files that GamePort's patch leaves with the game, not from a hand-written configuration;
 - the session ticket is the real one GamePort asks Steam for, handed over for each request, including the one for web services;
+- Steam Voice (`dll/gp_voice.cpp`): the microphone is recorded when a game asks for it, in Steam's own packets, and the packets of the other players are turned into sound (`android/test_voice.sh` tries it on a computer),
 - an Android build script (`android/build_shim.sh`).
 
 Because the library is LGPLv3, the source of any changes to it has to stay available: this repository is that source.
 
 ## Building
 
-`android/build_shim.sh` builds it with the Android NDK. It needs the NDK (`ANDROID_NDK`) and the sources of protobuf (`GP_PROTOBUF_SRC`), already built for Android. Then GamePort's `scripts/stage_shim.sh` copies the result into the app. Details are in GamePort's [development notes](https://github.com/gameport-project/gameport-app/blob/main/docs/DEVELOPMENT.md).
+`android/build_shim.sh` builds it with the Android NDK. It needs the NDK (`ANDROID_NDK`) and the sources of protobuf (`GP_PROTOBUF_SRC`), already built for Android; Opus is downloaded and built by `android/build_opus.sh` the first time. Then GamePort's `scripts/stage_shim.sh` copies the result into the app. Details are in GamePort's [development notes](https://github.com/gameport-project/gameport-app/blob/main/docs/DEVELOPMENT.md).
 
 ## Not affiliated
 
