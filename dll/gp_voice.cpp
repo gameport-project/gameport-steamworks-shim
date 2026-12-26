@@ -3,6 +3,8 @@
 #include "gp_voice.h"
 
 #include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
@@ -140,6 +142,7 @@ void Outbox::begin()
     if (encoder_) opus_encoder_ctl(encoder_, OPUS_RESET_STATE);
     gate_.reset();
     partial_.clear();
+    counts.held += (uint32_t)before_.size();
     before_.clear();
     frames_.clear();
     next_ = 0;
@@ -153,9 +156,13 @@ void Outbox::feed(const int16_t *pcm, size_t count)
     while (partial_.size() - used >= (size_t)kFrame) {
         std::vector<int16_t> frame(partial_.begin() + used, partial_.begin() + used + kFrame);
         used += kFrame;
+        ++counts.read;
         if (!gate_.open(frame.data(), frame.size())) {
             before_.push_back(std::move(frame));
-            if (before_.size() > kBefore) before_.pop_front();
+            if (before_.size() > kBefore) {
+                before_.pop_front();
+                ++counts.held;
+            }
             continue;
         }
         for (const auto &earlier : before_) encode(earlier);
@@ -179,7 +186,10 @@ void Outbox::encode(const std::vector<int16_t> &pcm)
     const int size = opus_encode(encoder_, pcm.data(), kFrame, packet, sizeof packet);
     if (size <= 0) return;
     frames_.push_back(Frame{next_++, std::vector<uint8_t>(packet, packet + size), pcm});
-    if (frames_.size() > kMaxFrames) frames_.pop_front();
+    if (frames_.size() > kMaxFrames) {
+        frames_.pop_front();
+        ++counts.late;
+    }
 }
 
 bool Outbox::empty()
@@ -380,6 +390,129 @@ Result Inbox::decompress(const void *packet, uint32_t size, void *dest, uint32_t
     return Result::OK;
 }
 
+void Trace::count(Answers &answers, Result result)
+{
+    const size_t at = (size_t)result;
+    answers[at < answers.size() - 1 ? at : answers.size() - 1].fetch_add(1, std::memory_order_relaxed);
+}
+
+void Trace::heard(int loudest, uint64_t sum, uint32_t samples)
+{
+    int before = loudest_.load(std::memory_order_relaxed);
+    while (loudest > before && !loudest_.compare_exchange_weak(before, loudest, std::memory_order_relaxed)) {}
+    sum_.fetch_add(sum, std::memory_order_relaxed);
+    samples_.fetch_add(samples, std::memory_order_relaxed);
+}
+
+void Trace::asked(Result result) { count(asked_, result); }
+
+void Trace::taken(Result result, uint32_t bytes, int64_t now)
+{
+    count(taken_, result);
+    if (result != Result::OK) return;
+    bytes_.fetch_add(bytes, std::memory_order_relaxed);
+    lastPacket_.store(now, std::memory_order_relaxed);
+}
+
+void Trace::decoded(Result result, const void *packet, uint32_t size, const void *sound, uint32_t bytes, uint32_t room, uint32_t rate)
+{
+    int loudest = 0;
+    uint64_t from = 0;
+    if (result == Result::OK) {
+        // Only how many different people were heard is written, never who: a game that decodes its own player alone shows one.
+        if (size >= sizeof from) memcpy(&from, packet, sizeof from);
+        for (uint32_t i = 0; i + 1 < bytes; i += 2) {
+            int16_t sample;
+            memcpy(&sample, (const uint8_t *)sound + i, 2);
+            loudest = std::max(loudest, abs((int)sample));
+        }
+    }
+    std::lock_guard<std::mutex> guard(decodedLock_);
+    if (result == Result::OK) {
+        ++decodedOk_;
+        if (speakers_.size() < kMaxSpeakers) speakers_.insert(from);
+        decodedBytes_ += bytes;
+        decodedLoudest_ = std::max(decodedLoudest_, loudest);
+    } else if (result == Result::BufferTooSmall) {
+        ++decodedSmall_;
+    } else {
+        ++decodedRefused_;
+    }
+    room_ = room;
+    rate_ = rate;
+}
+
+bool Trace::event(Event event, int64_t now, std::string &line)
+{
+    const bool start = event == Event::NewRecording || event == Event::SameRecording || event == Event::AlreadyRecording;
+    (start ? starts_ : stops_).fetch_add(1, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> guard(eventLock_);
+    const bool nothing = event == Event::AlreadyRecording || event == Event::NotRecording;
+    if (nothing && anyEvent_ && event == lastEvent_) return false;
+    if (!anyEvent_ || now - eventsFrom_ >= kEventsTime) {
+        eventsFrom_ = now;
+        events_ = 0;
+    }
+    if (events_ >= kEvents) return false;
+    ++events_;
+    anyEvent_ = true;
+    lastEvent_ = event;
+    switch (event) {
+        case Event::NewRecording: line = "voice: Start, a new recording"; break;
+        case Event::SameRecording: line = "voice: Start just after a Stop, the same recording goes on"; break;
+        case Event::AlreadyRecording: line = "voice: Start, already recording"; break;
+        case Event::Stopped: line = "voice: Stop, the recording ends in a moment"; break;
+        case Event::NotRecording: line = "voice: Stop, nothing was recorded"; break;
+    }
+    if (events_ == kEvents) line += " (the next ones are only counted for a while)";
+    return true;
+}
+
+bool Trace::due(Outbox::Counts &frames, int64_t now, std::string &line)
+{
+    int64_t next = next_.load(std::memory_order_relaxed);
+    if (next >= 0 && now < next) return false;
+    // One thread alone takes the turn; the first call only starts the clock.
+    if (!next_.compare_exchange_strong(next, now + kEvery, std::memory_order_relaxed) || next < 0) return false;
+
+    const auto empty = [](std::atomic<uint32_t> &value) { return (unsigned)value.exchange(0, std::memory_order_relaxed); };
+    std::array<unsigned, 7> asked, taken;
+    unsigned askedAll = 0;
+    for (size_t i = 0; i < asked.size(); ++i) {
+        askedAll += asked[i] = empty(asked_[i]);
+        taken[i] = empty(taken_[i]);
+    }
+    const uint64_t samples = samples_.exchange(0, std::memory_order_relaxed), sum = sum_.exchange(0, std::memory_order_relaxed);
+    const int64_t last = lastPacket_.load(std::memory_order_relaxed);
+    char since[48] = "no packet yet";
+    if (last >= 0) snprintf(since, sizeof since, "last packet %.1f s ago", (double)std::max<int64_t>(0, now - last) / 1000);
+
+    const auto add = [&line](const char *format, ...) {
+        char text[320];
+        va_list values;
+        va_start(values, format);
+        vsnprintf(text, sizeof text, format, values);
+        va_end(values);
+        line += text;
+    };
+    line.clear();
+    // Longer than five seconds when the game made no call for a while.
+    add("voice: in %.1f s, microphone loudest %d, average %u, %u frame(s) read, %u held back as silence, %u too old", (double)(now - next + kEvery) / 1000, loudest_.exchange(0, std::memory_order_relaxed),
+        (unsigned)(samples ? sum / samples : 0), empty(frames.read), empty(frames.held), empty(frames.late));
+    add("; %u packet(s) given (%u bytes), %s", taken[(size_t)Result::OK], empty(bytes_), since);
+    add("; GetVoice: %u no data, %u not recording, %u too small", taken[(size_t)Result::NoData], taken[(size_t)Result::NotRecording], taken[(size_t)Result::BufferTooSmall]);
+    add("; GetAvailableVoice: %u call(s), %u ok, %u no data, %u not recording", askedAll, asked[(size_t)Result::OK], asked[(size_t)Result::NoData], asked[(size_t)Result::NotRecording]);
+    add("; %u Start, %u Stop", empty(starts_), empty(stops_));
+
+    std::lock_guard<std::mutex> guard(decodedLock_);
+    add("; %u decoded (%u bytes, loudest %d) from %u speaker(s), %u without room, %u refused, asked at %u Hz in %u bytes",
+        decodedOk_, decodedBytes_, decodedLoudest_, (unsigned)speakers_.size(), decodedSmall_, decodedRefused_, rate_, room_);
+    speakers_.clear();
+    decodedLoudest_ = 0;
+    decodedOk_ = decodedSmall_ = decodedRefused_ = decodedBytes_ = 0;
+    return true;
+}
+
 }  // namespace gp_voice
 
 #ifdef __ANDROID__
@@ -387,10 +520,8 @@ Result Inbox::decompress(const void *packet, uint32_t size, void *dest, uint32_t
 #include <android/log.h>
 #include <dlfcn.h>
 #include <pthread.h>
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <set>
 #include <thread>
 
 namespace gp_voice {
@@ -439,70 +570,6 @@ bool stayLoaded()
     return dladdr((void *)&stayLoaded, &self) && self.dli_fname && dlopen(self.dli_fname, RTLD_NOW);
 }
 
-/** What went through in the last seconds, written to the log so that a report tells silence from a sound that got lost. Never the sound itself. */
-class Trace {
-public:
-    void given(uint32_t bytes)
-    {
-        std::lock_guard<std::mutex> guard(lock_);
-        ++given_;
-        givenBytes_ += bytes;
-        write();
-    }
-
-    /** The microphone's own level, told by its thread: no lock there. */
-    void recorded(int loudest)
-    {
-        int before = microphone_.load(std::memory_order_relaxed);
-        while (loudest > before && !microphone_.compare_exchange_weak(before, loudest, std::memory_order_relaxed)) {}
-    }
-
-    void decoded(Result result, const void *packet, uint32_t size, const void *sound, uint32_t bytes, uint32_t room, uint32_t rate)
-    {
-        std::lock_guard<std::mutex> guard(lock_);
-        if (result == Result::OK) {
-            ++decoded_;
-            // Only how many different people were heard is written, never who: a game that decodes its own player alone shows one.
-            uint64_t from = 0;
-            if (size >= sizeof from) memcpy(&from, packet, sizeof from);
-            if (speakers_.size() < 64) speakers_.insert(from);
-            decodedBytes_ += bytes;
-            for (uint32_t i = 0; i + 1 < bytes; i += 2) {
-                int16_t sample;
-                memcpy(&sample, (const uint8_t *)sound + i, 2);
-                loudest_ = std::max(loudest_, abs((int)sample));
-            }
-        } else if (result == Result::BufferTooSmall) {
-            ++small_;
-        } else {
-            ++refused_;
-        }
-        room_ = room;
-        rate_ = rate;
-        write();
-    }
-
-private:
-    void write()
-    {
-        const auto now = Clock::now();
-        if (now < next_) return;
-        next_ = now + std::chrono::seconds(5);
-        __android_log_print(ANDROID_LOG_INFO, "GPSteam", "voice: microphone loudest %d, %d packet(s) given (%u bytes), %d decoded (%u bytes, loudest %d) from %u speaker(s), %d without room, %d refused, asked at %u Hz in %u bytes",
-            microphone_.exchange(0, std::memory_order_relaxed), given_, givenBytes_, decoded_, decodedBytes_, loudest_, (unsigned)speakers_.size(), small_, refused_, rate_, room_);
-        given_ = decoded_ = refused_ = small_ = loudest_ = 0;
-        speakers_.clear();
-        givenBytes_ = decodedBytes_ = 0;
-    }
-
-    std::mutex lock_;
-    Clock::time_point next_{};
-    std::atomic<int> microphone_{0};
-    std::set<uint64_t> speakers_;
-    int given_ = 0, decoded_ = 0, refused_ = 0, small_ = 0, loudest_ = 0;
-    uint32_t givenBytes_ = 0, decodedBytes_ = 0, room_ = 0, rate_ = 0;
-};
-
 Trace &trace()
 {
     static Trace *one = new Trace();
@@ -512,14 +579,15 @@ Trace &trace()
 /** The microphone, on a thread of its own that sleeps while nothing is recorded. */
 class Microphone {
 public:
-    void start()
+    Event start()
     {
         std::lock_guard<std::mutex> alone(life_);
         std::lock_guard<std::mutex> guard(lock_);
         asked_ = Clock::now();
-        if (recording_) return;
+        if (recording_) return Event::AlreadyRecording;
         // Pressed again before the end of the tail, the same recording goes on; else nothing of the one before is left for the game to send late.
-        if (Clock::now() >= tail_) outbox.begin();
+        const bool fresh = Clock::now() >= tail_;
+        if (fresh) outbox.begin();
         recording_ = true;
         if (!thread_.joinable() && !pinned_ && !(pinned_ = stayLoaded())) {
             __android_log_write(ANDROID_LOG_WARN, "GPSteam", "voice: the library cannot be kept in memory, the microphone is left closed");
@@ -532,14 +600,16 @@ public:
             }
         }
         wake_.notify_all();
+        return fresh ? Event::NewRecording : Event::SameRecording;
     }
 
-    void stop()
+    Event stop()
     {
         std::lock_guard<std::mutex> guard(lock_);
-        if (!recording_) return;
+        if (!recording_) return Event::NotRecording;
         recording_ = false;
         tail_ = Clock::now() + kTailTime;
+        return Event::Stopped;
     }
 
     /** Steam is shut down by the game: closes the microphone and waits for the thread to end, since the game may unload this library next. */
@@ -669,12 +739,15 @@ private:
             any = true;
             mono.assign((size_t)got, 0);
             int now = 0;
+            uint64_t sum = 0;
             for (int i = 0; i < got; ++i) {
                 mono[(size_t)i] = in[(size_t)i * channels];
-                now = std::max(now, abs((int)mono[(size_t)i]));
+                const int level = abs((int)mono[(size_t)i]);
+                now = std::max(now, level);
+                sum += (uint64_t)level;
             }
             loudest = std::max(loudest, now);
-            trace().recorded(now);
+            trace().heard(now, sum, (uint32_t)got);
             if (!heard && loudest > 0) {
                 heard = true;
                 __android_log_write(ANDROID_LOG_INFO, "GPSteam", "voice: the microphone gives sound");
@@ -698,6 +771,8 @@ private:
 
 // Never destroyed: the thread may still run while the process ends.
 std::atomic<bool> used{false};
+// The game recorded or decoded once: before that, nothing is counted nor written.
+std::atomic<bool> traced{false};
 
 Microphone &microphone()
 {
@@ -711,12 +786,30 @@ Inbox &inbox()
     return *one;
 }
 
+int64_t milliseconds() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
+
+void write(const std::string &line) { __android_log_write(ANDROID_LOG_INFO, "GPSteam", line.c_str()); }
+
+void writeEvent(Event event)
+{
+    traced = true;
+    std::string line;
+    if (trace().event(event, milliseconds(), line)) write(line);
+}
+
+/** After a call of the game, on its own thread. */
+void writeDue(int64_t now)
+{
+    std::string line;
+    if (trace().due(microphone().outbox.counts, now, line)) write(line);
+}
+
 }  // namespace
 
 void start()
 {
     used = true;
-    microphone().start();
+    writeEvent(microphone().start());
 }
 
 void shutdown()
@@ -724,23 +817,37 @@ void shutdown()
     if (used) microphone().shutdown();
 }
 
-void stop() { microphone().stop(); }
+void stop()
+{
+    const Event event = microphone().stop();
+    // A game that stops what it never started does not use the microphone.
+    if (used) writeEvent(event);
+}
 
 Result available(uint32_t *compressed, uint32_t *uncompressed, uint32_t rate)
 {
     if (compressed) *compressed = 0;
     if (uncompressed) *uncompressed = 0;
     const bool on = microphone().read();
-    if (microphone().outbox.available(compressed, uncompressed, rate)) return Result::OK;
-    return on ? Result::NoData : Result::NotRecording;
+    const Result result = microphone().outbox.available(compressed, uncompressed, rate) ? Result::OK : on ? Result::NoData : Result::NotRecording;
+    if (traced) {
+        trace().asked(result);
+        writeDue(milliseconds());
+    }
+    return result;
 }
 
 Result take(uint64_t steamId, bool wantCompressed, void *dest, uint32_t size, uint32_t *written, bool wantRaw, void *rawDest, uint32_t rawSize, uint32_t *rawWritten, uint32_t rawRate)
 {
     const bool on = microphone().read();
-    const Result result = microphone().outbox.take(steamId, wantCompressed, dest, size, written, wantRaw, rawDest, rawSize, rawWritten, rawRate);
-    if (result == Result::OK) trace().given(written ? *written : 0);
-    return result == Result::NoData && !on ? Result::NotRecording : result;
+    Result result = microphone().outbox.take(steamId, wantCompressed, dest, size, written, wantRaw, rawDest, rawSize, rawWritten, rawRate);
+    if (result == Result::NoData && !on) result = Result::NotRecording;
+    if (traced) {
+        const int64_t now = milliseconds();
+        trace().taken(result, written ? *written : 0, now);
+        writeDue(now);
+    }
+    return result;
 }
 
 Result decompress(const void *packet, uint32_t size, void *dest, uint32_t destSize, uint32_t *written, uint32_t rate)
@@ -748,7 +855,9 @@ Result decompress(const void *packet, uint32_t size, void *dest, uint32_t destSi
     uint32_t bytes = 0;
     const Result result = inbox().decompress(packet, size, dest, destSize, &bytes, rate);
     if (written) *written = bytes;
+    traced = true;
     trace().decoded(result, packet, size, dest, bytes, destSize, rate);
+    writeDue(milliseconds());
     return result;
 }
 

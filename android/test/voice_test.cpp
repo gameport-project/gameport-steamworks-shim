@@ -6,6 +6,7 @@
 #include <string.h>
 #include <random>
 #include <string>
+#include <thread>
 
 using namespace gp_voice;
 
@@ -230,6 +231,70 @@ int main()
             const Result result = in.decompress(bad.data(), bad.size(), out.data(), out.size() * 2, &n, round % 2 ? 48000 : 22050);
             CHECK(result == Result::OK || result == Result::DataCorrupted);
         }
+    }
+    // The line of the log: what became of the frames and what the game was answered, once every five seconds, then from zero again.
+    {
+        Trace trace;
+        Outbox box;
+        std::string line;
+        const auto has = [&line](const char *text) { return line.find(text) != std::string::npos; };
+        CHECK(!trace.due(box.counts, 1000, line));
+        const std::vector<int16_t> silence(kFrame * 50, 0);
+        const auto said = tone(440, kRate, 1);
+        box.feed(silence.data(), silence.size());
+        box.feed(said.data(), said.size());
+        trace.heard(8000, 300, 2);
+        trace.heard(10, 0, 1);
+        for (int i = 0; i < 4; ++i) trace.asked(i ? Result::NoData : Result::OK);
+        const auto packet = packetOf(box, me);
+        trace.taken(Result::OK, packet.size(), 3500);
+        trace.taken(Result::NotRecording, 0, 3600);
+        CHECK(!trace.due(box.counts, 5999, line) && line.empty());
+        CHECK(trace.due(box.counts, 6000, line));
+        CHECK(has("in 5.0 s, microphone loudest 8000, average 100, 100 frame(s) read, 45 held back as silence, 35 too old"));
+        CHECK(has("1 packet(s) given") && has("last packet 2.5 s ago") && has("GetVoice: 0 no data, 1 not recording, 0 too small"));
+        CHECK(has("GetAvailableVoice: 4 call(s), 1 ok, 3 no data, 0 not recording"));
+        CHECK(!has(std::to_string(me).c_str()));
+        CHECK(!trace.due(box.counts, 10999, line) && trace.due(box.counts, 11000, line));
+        CHECK(has("loudest 0, average 0, 0 frame(s) read") && has("0 packet(s) given (0 bytes), last packet 7.5 s ago") && has("0 call(s)"));
+    }
+
+    // A Start and a Stop have their line, but a game that calls them at every frame does not fill the log.
+    {
+        Trace trace;
+        std::string line;
+        CHECK(trace.event(Event::NewRecording, 0, line) && line == "voice: Start, a new recording");
+        CHECK(trace.event(Event::Stopped, 10, line) && trace.event(Event::SameRecording, 20, line) && line.find("same recording") != std::string::npos);
+        CHECK(trace.event(Event::AlreadyRecording, 30, line) && !trace.event(Event::AlreadyRecording, 60000, line));
+        int written = 0;
+        for (int i = 0; i < 6000; ++i) written += trace.event(i % 2 ? Event::SameRecording : Event::Stopped, 100000 + i * 10, line);
+        CHECK(written == 6 * Trace::kEvents);
+        Outbox box;
+        CHECK(!trace.due(box.counts, 0, line) && trace.due(box.counts, 5000, line) && line.find("3004 Start, 3001 Stop") != std::string::npos);
+    }
+
+    // The threads of the game and of the microphone count at the same time: nothing is lost, and the lines are not written twice.
+    {
+        Trace trace;
+        Outbox box;
+        std::atomic<int64_t> now{0};
+        std::atomic<unsigned> lines{0}, calls{0};
+        std::string first;
+        trace.due(box.counts, 0, first);
+        const auto told = [](const std::string &line) { return (unsigned)atoi(line.c_str() + line.find("GetAvailableVoice: ") + 19); };
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t) threads.emplace_back([&, t] {
+            for (int i = 0; i < 20000; ++i) {
+                if (t == 0) { trace.heard(i, 1, 1); continue; }
+                trace.asked(Result::NoData);
+                std::string line;
+                if (trace.due(box.counts, now += 1, line)) { ++lines; calls += told(line); }
+            }
+        });
+        for (auto &thread : threads) thread.join();
+        std::string line;
+        CHECK(trace.due(box.counts, 1000000, line));
+        CHECK(calls + told(line) == 60000 && lines >= 11 && lines <= 12);
     }
     printf("voice_test: all passed\n");
 }

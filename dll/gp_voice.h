@@ -9,10 +9,14 @@
 // Nothing is opened, allocated or started before the game asks, and nothing at all when GamePort switches it off for the game (see mode()).
 #include <stdint.h>
 #include <stddef.h>
+#include <array>
+#include <atomic>
 #include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <string>
 #include <vector>
 
 struct OpusEncoder;
@@ -75,6 +79,9 @@ public:
     bool available(uint32_t *compressed, uint32_t *uncompressed, uint32_t rate);
     Result take(uint64_t steamId, bool wantCompressed, void *dest, uint32_t size, uint32_t *written, bool wantRaw, void *rawDest, uint32_t rawSize, uint32_t *rawWritten, uint32_t rawRate);
 
+    /** What became of the frames of the microphone, for the log: read, never sent because nobody spoke, and thrown away because the game came too late for them. Emptied by who reads them. */
+    struct Counts { std::atomic<uint32_t> read{0}, held{0}, late{0}; } counts;
+
 private:
     struct Frame {
         uint16_t number;
@@ -117,6 +124,55 @@ private:
     std::vector<uint8_t> waitingPacket_;
     std::vector<int16_t> waitingSound_;
     uint32_t waitingRate_ = 0;
+};
+
+/** What a Start or a Stop of the game did. */
+enum class Event { NewRecording, SameRecording, AlreadyRecording, Stopped, NotRecording };
+
+/**
+ * What went through, told in the log so that a report shows where a sound got lost: one line every five seconds at most, and one for a Start or a Stop. Never the sound itself, nor who speaks.
+ * Called from the threads of the game and from the microphone's, which takes no lock and writes nothing here. The time is given, in milliseconds of a clock that only goes forward.
+ */
+class Trace {
+public:
+    /** From the microphone's thread: the loudest sample, the sum of all without their sign, and how many. */
+    void heard(int loudest, uint64_t sum, uint32_t samples);
+    /** The answer to GetAvailableVoice. */
+    void asked(Result result);
+    /** The answer to GetVoice. */
+    void taken(Result result, uint32_t bytes, int64_t now);
+    /** The answer to DecompressVoice. */
+    void decoded(Result result, const void *packet, uint32_t size, const void *sound, uint32_t bytes, uint32_t room, uint32_t rate);
+    /** The line of a Start or a Stop; false when it is not to be written: the same call again, or too many of them. They are all counted in the other line. */
+    bool event(Event event, int64_t now, std::string &line);
+    /** False when it is not time yet. The first one comes five seconds after the first call. */
+    bool due(Outbox::Counts &frames, int64_t now, std::string &line);
+
+    static constexpr int64_t kEvery = 5000;
+    static constexpr int kEvents = 6;  // In kEventsTime.
+    static constexpr int64_t kEventsTime = 10000;
+
+private:
+    /** By the value of Result; the last place is for any other. */
+    using Answers = std::array<std::atomic<uint32_t>, 7>;
+    static void count(Answers &answers, Result result);
+
+    std::atomic<int64_t> next_{-1}, lastPacket_{-1};
+    std::atomic<int> loudest_{0};
+    std::atomic<uint64_t> sum_{0}, samples_{0};
+    std::atomic<uint32_t> starts_{0}, stops_{0}, bytes_{0};
+    Answers asked_{}, taken_{};
+
+    std::mutex decodedLock_;
+    std::set<uint64_t> speakers_;
+    int decodedLoudest_ = 0;
+    uint32_t decodedOk_ = 0, decodedSmall_ = 0, decodedRefused_ = 0, decodedBytes_ = 0, room_ = 0, rate_ = 0;
+
+    std::mutex eventLock_;
+    int64_t eventsFrom_ = 0;
+    int events_ = 0;
+    bool anyEvent_ = false;
+    Event lastEvent_ = Event::NotRecording;
 };
 
 /** How the microphone is opened for a game. */
