@@ -46,6 +46,11 @@ static std::vector<int16_t> soundOf(Inbox &in, const std::vector<uint8_t> &packe
 
 int main()
 {
+    // Normal unless asked for, by the whole word; off wins.
+    CHECK(modeOf(nullptr) == Mode::Normal && modeOf("") == Mode::Normal && modeOf("presence,steam_voice_offs") == Mode::Normal);
+    CHECK(modeOf("steam_voice_call") == Mode::Call && modeOf("presence,steam_voice_call,x") == Mode::Call);
+    CHECK(modeOf("steam_voice_off") == Mode::Off && modeOf("steam_voice_call,steam_voice_off") == Mode::Off);
+
     CHECK(crc32((const uint8_t *)"123456789", 9) == 0xCBF43926u);
 
     // The resampler: the length, the tone kept, and nothing folded back from above what the lower rate carries.

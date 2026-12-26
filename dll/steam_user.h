@@ -172,8 +172,10 @@ void StartVoiceRecording( )
 {
     PRINT_DEBUG("StartVoiceRecording\n");
 #ifdef GP_VOICE
-    gp_voice::start();
-    return;
+    if (gp_voice::mode() != gp_voice::Mode::Off) {
+        gp_voice::start();
+        return;
+    }
 #endif
     last_get_voice = std::chrono::high_resolution_clock::now();
     recording = true;
@@ -188,8 +190,10 @@ void StopVoiceRecording( )
 {
     PRINT_DEBUG("StopVoiceRecording\n");
 #ifdef GP_VOICE
-    gp_voice::stop();
-    return;
+    if (gp_voice::mode() != gp_voice::Mode::Off) {
+        gp_voice::stop();
+        return;
+    }
 #endif
     recording = false;
 }
@@ -202,7 +206,7 @@ EVoiceResult GetAvailableVoice( uint32 *pcbCompressed, uint32 *pcbUncompressed_D
 {
     PRINT_DEBUG("GetAvailableVoice\n");
 #ifdef GP_VOICE
-    return (EVoiceResult)gp_voice::available(pcbCompressed, pcbUncompressed_Deprecated, nUncompressedVoiceDesiredSampleRate_Deprecated);
+    if (gp_voice::mode() != gp_voice::Mode::Off) return (EVoiceResult)gp_voice::available(pcbCompressed, pcbUncompressed_Deprecated, nUncompressedVoiceDesiredSampleRate_Deprecated);
 #endif
     if (pcbCompressed) *pcbCompressed = 0;
     if (pcbUncompressed_Deprecated) *pcbUncompressed_Deprecated = 0;
@@ -245,12 +249,14 @@ EVoiceResult GetVoice( bool bWantCompressed, void *pDestBuffer, uint32 cbDestBuf
 {
     PRINT_DEBUG("GetVoice\n");
 #ifdef GP_VOICE
-    if (bWantCompressed) GP_NOTE("voice: compressed sound asked for");
-    if (bWantUncompressed_Deprecated) GP_NOTE("voice: uncompressed sound asked for");
-    const gp_voice::Result taken = gp_voice::take(settings->get_local_steam_id().ConvertToUint64(), bWantCompressed, pDestBuffer, cbDestBufferSize, nBytesWritten, bWantUncompressed_Deprecated, pUncompressedDestBuffer_Deprecated, cbUncompressedDestBufferSize_Deprecated, nUncompressBytesWritten_Deprecated, nUncompressedVoiceDesiredSampleRate_Deprecated);
-    if (taken == gp_voice::Result::OK) GP_NOTE("voice: sound given to the game");
-    if (taken == gp_voice::Result::BufferTooSmall) GP_NOTE("voice: the buffer of the game is too small");
-    return (EVoiceResult)taken;
+    if (gp_voice::mode() != gp_voice::Mode::Off) {
+        if (bWantCompressed) GP_NOTE("voice: compressed sound asked for");
+        if (bWantUncompressed_Deprecated) GP_NOTE("voice: uncompressed sound asked for");
+        const gp_voice::Result taken = gp_voice::take(settings->get_local_steam_id().ConvertToUint64(), bWantCompressed, pDestBuffer, cbDestBufferSize, nBytesWritten, bWantUncompressed_Deprecated, pUncompressedDestBuffer_Deprecated, cbUncompressedDestBufferSize_Deprecated, nUncompressBytesWritten_Deprecated, nUncompressedVoiceDesiredSampleRate_Deprecated);
+        if (taken == gp_voice::Result::OK) GP_NOTE("voice: sound given to the game");
+        if (taken == gp_voice::Result::BufferTooSmall) GP_NOTE("voice: the buffer of the game is too small");
+        return (EVoiceResult)taken;
+    }
 #endif
     if (!recording) return k_EVoiceResultNotRecording;
     double seconds = std::chrono::duration_cast<std::chrono::duration<double>>(std::chrono::high_resolution_clock::now() - last_get_voice).count();
@@ -291,10 +297,12 @@ EVoiceResult DecompressVoice( const void *pCompressed, uint32 cbCompressed, void
 {
     PRINT_DEBUG("DecompressVoice\n");
 #ifdef GP_VOICE
-    const gp_voice::Result decoded = gp_voice::decompress(pCompressed, cbCompressed, pDestBuffer, cbDestBufferSize, nBytesWritten, nDesiredSampleRate);
-    if (decoded == gp_voice::Result::OK) GP_NOTE("voice: sound of a player decoded");
-    if (decoded == gp_voice::Result::DataCorrupted) GP_NOTE("voice: a packet that is not Steam's");
-    return (EVoiceResult)decoded;
+    if (gp_voice::mode() != gp_voice::Mode::Off) {
+        const gp_voice::Result decoded = gp_voice::decompress(pCompressed, cbCompressed, pDestBuffer, cbDestBufferSize, nBytesWritten, nDesiredSampleRate);
+        if (decoded == gp_voice::Result::OK) GP_NOTE("voice: sound of a player decoded");
+        if (decoded == gp_voice::Result::DataCorrupted) GP_NOTE("voice: a packet that is not Steam's");
+        return (EVoiceResult)decoded;
+    }
 #endif
     if (!recording) return k_EVoiceResultNotRecording;
     uint32 uncompressed = (double)cbCompressed * ((double)nDesiredSampleRate / 8192.0);
@@ -328,7 +336,7 @@ uint32 GetVoiceOptimalSampleRate()
 {
     PRINT_DEBUG("GetVoiceOptimalSampleRate\n");
 #ifdef GP_VOICE
-    return gp_voice::kRate;
+    if (gp_voice::mode() != gp_voice::Mode::Off) return gp_voice::kRate;
 #endif
     return 48000;
 }

@@ -20,6 +20,9 @@
 
 #ifdef GP_LOGCAT
 #include "gp_log.h"
+#ifdef GP_VOICE
+#include "gp_voice.h"
+#endif
 #undef PRINT_DEBUG
 #define PRINT_DEBUG(...) gp_debug(__VA_ARGS__)
 #endif
@@ -249,6 +252,12 @@ void Steam_Client::setAppID(uint32 appid)
 // NOT THREADSAFE - ensure that no other threads are accessing Steamworks API when calling
 HSteamPipe Steam_Client::CreateSteamPipe()
 {
+    // GamePort: a game that shut Steam down and starts it again, with this library still in memory, gets its thread back. Here and not where the thread is made: a late RunCallbacks
+    // after the shutdown must not leave one running. Never while the old thread is still being waited for.
+    if (!background_keepalive.joinable()) {
+        std::lock_guard<std::mutex> lck(kill_background_thread_mutex);
+        kill_background_thread = false;
+    }
     PRINT_DEBUG("CreateSteamPipe\n");
     HSteamPipe pipe = steam_pipe_counter++;
     PRINT_DEBUG("creating pipe %i\n", pipe);
@@ -943,6 +952,10 @@ bool Steam_Client::BShutdownIfAllPipesClosed()
         if (joinable) {
             background_keepalive.join();
         }
+
+#ifdef GP_VOICE
+        gp_voice::shutdown();
+#endif
 
         PRINT_DEBUG("all pipes closed\n");
         return true;

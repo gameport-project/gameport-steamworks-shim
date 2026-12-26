@@ -6,7 +6,7 @@
 // number (2 bytes): 11 the sample rate, 6 the length of the Opus frames that follow, 0 a number of silent samples; and a CRC-32 of all that at the end. Each Opus frame comes with its length and
 // its number (2 bytes each); a length of 0xFFFF says that the numbers start again from 0. The frames are 20 ms of mono sound at 24,000 Hz.
 //
-// Nothing is opened, allocated or started before the game asks: a game that never calls these functions is not changed.
+// Nothing is opened, allocated or started before the game asks, and nothing at all when GamePort switches it off for the game (see mode()).
 #include <stdint.h>
 #include <stddef.h>
 #include <deque>
@@ -119,9 +119,22 @@ private:
     uint32_t waitingRate_ = 0;
 };
 
-/** What the functions of ISteamUser call. */
+/** How the microphone is opened for a game. */
+enum class Mode { Off, Normal, Call };
+
+/**
+ * The mode in [list], the comma separated options GamePort switched on for the game: normal without any, "steam_voice_call" records like a call (the sound of the game is taken out, which
+ * may change how the system plays the other sounds), and "steam_voice_off" leaves the microphone alone and answers as before the shim could record. Off wins over the call.
+ */
+Mode modeOf(const char *list);
+/** The mode of this run, read once from what GamePort gave the game at its start. */
+Mode mode();
+
+/** What the functions of ISteamUser call, when the mode is not off. */
 void start();
 void stop();
+/** Steam is shut down: the microphone is closed and its thread has ended when this returns. */
+void shutdown();
 Result available(uint32_t *compressed, uint32_t *uncompressed, uint32_t rate);
 Result take(uint64_t steamId, bool wantCompressed, void *dest, uint32_t size, uint32_t *written, bool wantRaw, void *rawDest, uint32_t rawSize, uint32_t *rawWritten, uint32_t rawRate);
 Result decompress(const void *packet, uint32_t size, void *dest, uint32_t destSize, uint32_t *written, uint32_t rate);

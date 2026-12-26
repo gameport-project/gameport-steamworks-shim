@@ -3,9 +3,11 @@
 #include "gp_voice.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <algorithm>
 #include <numeric>
+#include <string>
 #include <opus.h>
 
 namespace gp_voice {
@@ -30,6 +32,19 @@ uint32_t validRate(uint32_t rate) { return rate < 8000 || rate > 48000 ? 11025 :
 size_t rawSamples(size_t frames, uint32_t rate) { return frames ? (frames * kFrame * (uint64_t)rate + kRate - 1) / kRate + 1 : 0; }
 
 }  // namespace
+
+Mode modeOf(const char *list)
+{
+    const std::string all = "," + std::string(list ? list : "") + ",";
+    if (all.find(",steam_voice_off,") != std::string::npos) return Mode::Off;
+    return all.find(",steam_voice_call,") != std::string::npos ? Mode::Call : Mode::Normal;
+}
+
+Mode mode()
+{
+    static const Mode asked = modeOf(getenv("GAMEPORT_XR_WORKAROUNDS"));
+    return asked;
+}
 
 uint32_t crc32(const uint8_t *data, size_t size)
 {
@@ -375,6 +390,7 @@ Result Inbox::decompress(const void *packet, uint32_t size, void *dest, uint32_t
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <set>
 #include <thread>
 
 namespace gp_voice {
@@ -415,21 +431,102 @@ struct Audio {
     }
 };
 
+/** Keeps this library in memory for good: a game that shuts Steam down unloads it, and the code of the microphone's thread would go from under it. False when it could not be done. */
+bool stayLoaded()
+{
+    Dl_info self{};
+    // The handle is never closed, on purpose.
+    return dladdr((void *)&stayLoaded, &self) && self.dli_fname && dlopen(self.dli_fname, RTLD_NOW);
+}
+
+/** What went through in the last seconds, written to the log so that a report tells silence from a sound that got lost. Never the sound itself. */
+class Trace {
+public:
+    void given(uint32_t bytes)
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        ++given_;
+        givenBytes_ += bytes;
+        write();
+    }
+
+    /** The microphone's own level, told by its thread: no lock there. */
+    void recorded(int loudest)
+    {
+        int before = microphone_.load(std::memory_order_relaxed);
+        while (loudest > before && !microphone_.compare_exchange_weak(before, loudest, std::memory_order_relaxed)) {}
+    }
+
+    void decoded(Result result, const void *packet, uint32_t size, const void *sound, uint32_t bytes, uint32_t room, uint32_t rate)
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        if (result == Result::OK) {
+            ++decoded_;
+            // Only how many different people were heard is written, never who: a game that decodes its own player alone shows one.
+            uint64_t from = 0;
+            if (size >= sizeof from) memcpy(&from, packet, sizeof from);
+            if (speakers_.size() < 64) speakers_.insert(from);
+            decodedBytes_ += bytes;
+            for (uint32_t i = 0; i + 1 < bytes; i += 2) {
+                int16_t sample;
+                memcpy(&sample, (const uint8_t *)sound + i, 2);
+                loudest_ = std::max(loudest_, abs((int)sample));
+            }
+        } else if (result == Result::BufferTooSmall) {
+            ++small_;
+        } else {
+            ++refused_;
+        }
+        room_ = room;
+        rate_ = rate;
+        write();
+    }
+
+private:
+    void write()
+    {
+        const auto now = Clock::now();
+        if (now < next_) return;
+        next_ = now + std::chrono::seconds(5);
+        __android_log_print(ANDROID_LOG_INFO, "GPSteam", "voice: microphone loudest %d, %d packet(s) given (%u bytes), %d decoded (%u bytes, loudest %d) from %u speaker(s), %d without room, %d refused, asked at %u Hz in %u bytes",
+            microphone_.exchange(0, std::memory_order_relaxed), given_, givenBytes_, decoded_, decodedBytes_, loudest_, (unsigned)speakers_.size(), small_, refused_, rate_, room_);
+        given_ = decoded_ = refused_ = small_ = loudest_ = 0;
+        speakers_.clear();
+        givenBytes_ = decodedBytes_ = 0;
+    }
+
+    std::mutex lock_;
+    Clock::time_point next_{};
+    std::atomic<int> microphone_{0};
+    std::set<uint64_t> speakers_;
+    int given_ = 0, decoded_ = 0, refused_ = 0, small_ = 0, loudest_ = 0;
+    uint32_t givenBytes_ = 0, decodedBytes_ = 0, room_ = 0, rate_ = 0;
+};
+
+Trace &trace()
+{
+    static Trace *one = new Trace();
+    return *one;
+}
+
 /** The microphone, on a thread of its own that sleeps while nothing is recorded. */
 class Microphone {
 public:
     void start()
     {
+        std::lock_guard<std::mutex> alone(life_);
         std::lock_guard<std::mutex> guard(lock_);
         asked_ = Clock::now();
         if (recording_) return;
         // Pressed again before the end of the tail, the same recording goes on; else nothing of the one before is left for the game to send late.
         if (Clock::now() >= tail_) outbox.begin();
         recording_ = true;
-        if (!thread_) {
+        if (!thread_.joinable() && !pinned_ && !(pinned_ = stayLoaded())) {
+            __android_log_write(ANDROID_LOG_WARN, "GPSteam", "voice: the library cannot be kept in memory, the microphone is left closed");
+        } else if (!thread_.joinable()) {
             try {
-                std::thread([this] { run(); }).detach();
-                thread_ = true;
+                quit_ = false;
+                thread_ = std::thread([this] { run(); });
             } catch (const std::exception &) {
                 __android_log_write(ANDROID_LOG_WARN, "GPSteam", "voice: no thread for the microphone");
             }
@@ -443,6 +540,21 @@ public:
         if (!recording_) return;
         recording_ = false;
         tail_ = Clock::now() + kTailTime;
+    }
+
+    /** Steam is shut down by the game: closes the microphone and waits for the thread to end, since the game may unload this library next. */
+    void shutdown()
+    {
+        std::lock_guard<std::mutex> alone(life_);
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            recording_ = false;
+            tail_ = {};
+            quit_ = true;
+        }
+        wake_.notify_all();
+        if (thread_.joinable()) thread_.join();
+        outbox.begin();
     }
 
     /** The game reads: says whether it is still being recorded. */
@@ -459,7 +571,14 @@ public:
 
 private:
     bool wanted() const { return recording_ || Clock::now() < tail_; }
-    bool wantedAndRead() const { return wanted() && Clock::now() - asked_ < kUnread; }
+    bool wantedAndRead() const { return !quit_ && wanted() && Clock::now() - asked_ < kUnread; }
+
+    /** Waits, less long when Steam is shut down. */
+    void rest(std::chrono::milliseconds time)
+    {
+        std::unique_lock<std::mutex> guard(lock_);
+        wake_.wait_for(guard, time, [this] { return quit_; });
+    }
 
     AAudioStream *open(const Audio &audio, bool forVoice, aaudio_result_t &result)
     {
@@ -495,15 +614,17 @@ private:
         for (;;) {
             {
                 std::unique_lock<std::mutex> guard(lock_);
-                wake_.wait(guard, [this] { return wantedAndRead(); });
+                wake_.wait(guard, [this] { return quit_ || wantedAndRead(); });
+                if (quit_) return;
             }
             aaudio_result_t result = AAUDIO_OK;
-            AAudioStream *stream = open(audio, true, result);
-            if (!stream) stream = open(audio, false, result);
+            const bool call = mode() == Mode::Call;
+            AAudioStream *stream = open(audio, call, result);
+            if (!stream && call) stream = open(audio, false, result);
             if (!stream) {
                 // The player may not have answered the question of the permission yet, or another app holds the microphone: tried again, less often after a while.
                 if (failures++ == 0) __android_log_print(ANDROID_LOG_WARN, "GPSteam", "voice: the microphone could not be opened (%d), tried again", (int)result);
-                std::this_thread::sleep_for(std::chrono::seconds(failures < 30 ? 1 : 5));
+                rest(std::chrono::seconds(failures < 30 ? 1 : 5));
                 continue;
             }
             const bool heard = record(audio, stream);
@@ -512,7 +633,7 @@ private:
                 failures = 0;
             } else {
                 // Opened, and yet nothing can be read: tried again like one that does not open.
-                std::this_thread::sleep_for(std::chrono::seconds(failures++ < 30 ? 1 : 5));
+                rest(std::chrono::seconds(failures++ < 30 ? 1 : 5));
             }
         }
     }
@@ -521,7 +642,7 @@ private:
     bool record(const Audio &audio, AAudioStream *stream)
     {
         const int rate = audio.getSampleRate(stream), channels = audio.getChannelCount(stream);
-        __android_log_print(ANDROID_LOG_INFO, "GPSteam", "voice: the microphone is open, %d Hz, %d channel(s)", rate, channels);
+        __android_log_print(ANDROID_LOG_INFO, "GPSteam", "voice: the microphone is open, %d Hz, %d channel(s), %s mode", rate, channels, mode() == Mode::Call ? "call" : "normal");
         Resampler resampler(rate, kRate);
         std::vector<int16_t> in((size_t)(rate / 50) * channels), mono, out;
         // What was heard before the microphone closed (a game paused, a device changed) is too old to be sent.
@@ -541,16 +662,19 @@ private:
             if (got < 0) {
                 // The device changed (a headset plugged in), or the system took the microphone away: opened again.
                 __android_log_print(ANDROID_LOG_INFO, "GPSteam", "voice: the microphone stopped (%d)", (int)got);
-                if (any) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                if (any) rest(std::chrono::milliseconds(200));
                 return any;
             }
             if (got == 0) continue;
             any = true;
             mono.assign((size_t)got, 0);
+            int now = 0;
             for (int i = 0; i < got; ++i) {
                 mono[(size_t)i] = in[(size_t)i * channels];
-                loudest = std::max(loudest, abs((int)mono[(size_t)i]));
+                now = std::max(now, abs((int)mono[(size_t)i]));
             }
+            loudest = std::max(loudest, now);
+            trace().recorded(now);
             if (!heard && loudest > 0) {
                 heard = true;
                 __android_log_write(ANDROID_LOG_INFO, "GPSteam", "voice: the microphone gives sound");
@@ -563,13 +687,18 @@ private:
         return true;
     }
 
+    /** Held for the whole of a start or a shutdown: the thread never takes it. */
+    std::mutex life_;
     std::mutex lock_;
     std::condition_variable wake_;
-    bool thread_ = false, recording_ = false;
+    std::thread thread_;
+    bool pinned_ = false, recording_ = false, quit_ = false;
     Clock::time_point tail_{}, asked_{};
 };
 
 // Never destroyed: the thread may still run while the process ends.
+std::atomic<bool> used{false};
+
 Microphone &microphone()
 {
     static Microphone *one = new Microphone();
@@ -584,7 +713,16 @@ Inbox &inbox()
 
 }  // namespace
 
-void start() { microphone().start(); }
+void start()
+{
+    used = true;
+    microphone().start();
+}
+
+void shutdown()
+{
+    if (used) microphone().shutdown();
+}
 
 void stop() { microphone().stop(); }
 
@@ -601,12 +739,17 @@ Result take(uint64_t steamId, bool wantCompressed, void *dest, uint32_t size, ui
 {
     const bool on = microphone().read();
     const Result result = microphone().outbox.take(steamId, wantCompressed, dest, size, written, wantRaw, rawDest, rawSize, rawWritten, rawRate);
+    if (result == Result::OK) trace().given(written ? *written : 0);
     return result == Result::NoData && !on ? Result::NotRecording : result;
 }
 
 Result decompress(const void *packet, uint32_t size, void *dest, uint32_t destSize, uint32_t *written, uint32_t rate)
 {
-    return inbox().decompress(packet, size, dest, destSize, written, rate);
+    uint32_t bytes = 0;
+    const Result result = inbox().decompress(packet, size, dest, destSize, &bytes, rate);
+    if (written) *written = bytes;
+    trace().decoded(result, packet, size, dest, bytes, destSize, rate);
+    return result;
 }
 
 }  // namespace gp_voice
