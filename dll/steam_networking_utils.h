@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "base.h"
+#include "gp_net_config.h"
 
 class Steam_Networking_Utils :
 public ISteamNetworkingUtils001,
@@ -189,7 +190,9 @@ int EstimatePingTimeFromLocalHost( const SteamNetworkPingLocation_t &remoteLocat
 void ConvertPingLocationToString( const SteamNetworkPingLocation_t &location, char *pszBuf, int cchBufSize )
 {
     PRINT_DEBUG("Steam_Networking_Utils::ConvertPingLocationToString\n");
+    if (!pszBuf || cchBufSize <= 0) return;
     strncpy(pszBuf, "fra=10+2", cchBufSize);
+    pszBuf[cchBufSize - 1] = 0;
 }
 
 
@@ -359,6 +362,7 @@ bool SetConfigValue( ESteamNetworkingConfigValue eValue, ESteamNetworkingConfigS
     ESteamNetworkingConfigDataType eDataType, const void *pArg )
 {
     PRINT_DEBUG("Steam_Networking_Utils::SetConfigValue %i %i %p %i %p\n", eValue, eScopeType, scopeObj, eDataType, pArg);
+    gp_net::config().set(eValue, eScopeType, scopeObj, eDataType, pArg);
     return true;
 }
 
@@ -374,7 +378,12 @@ ESteamNetworkingGetConfigValueResult GetConfigValue( ESteamNetworkingConfigValue
     ESteamNetworkingConfigDataType *pOutDataType, void *pResult, size_t *cbResult )
 {
     PRINT_DEBUG("Steam_Networking_Utils::GetConfigValue\n");
-    return k_ESteamNetworkingGetConfigValue_BadValue;
+    int type = 0;
+    const auto result = gp_net::config().get(eValue, eScopeType, scopeObj, &type, pResult, cbResult);
+    if (result == gp_net::Config::UNKNOWN) return k_ESteamNetworkingGetConfigValue_BadValue;
+    if (pOutDataType) *pOutDataType = (ESteamNetworkingConfigDataType)type;
+    if (result == gp_net::Config::TOO_SMALL) return k_ESteamNetworkingGetConfigValue_BufferTooSmall;
+    return result == gp_net::Config::INHERITED ? k_ESteamNetworkingGetConfigValue_OKInherited : k_ESteamNetworkingGetConfigValue_OK;
 }
 
 
@@ -647,6 +656,7 @@ void SteamNetworkingIdentity_ToString( const SteamNetworkingIdentity &identity, 
         }
         break;
     }
+    if (!buf || !cbBuf) return;
     cbBuf = std::min<size_t>(cbBuf, str.length() + 1);
     strncpy(buf, str.c_str(), cbBuf);
     buf[cbBuf - 1] = '\0';
@@ -727,6 +737,7 @@ void RunCallbacks()
         relay_initialized = true;
         SteamRelayNetworkStatus_t data = get_network_status();
         callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
+        gp_net::config().tell(k_ESteamNetworkingConfig_Callback_RelayNetworkStatusChanged, 0, 0, &data, sizeof(data));
     }
 }
 

@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "base.h"
+#include "gp_net_config.h"
 
 struct Listen_Socket {
     HSteamListenSocket socket_id;
@@ -58,6 +59,7 @@ struct Connect_Socket {
 
     unsigned long long packet_send_counter;
     CSteamID created_by;
+    std::string name;
 
     std::chrono::steady_clock::time_point connect_request_last_sent;
     unsigned connect_requests_sent;
@@ -106,7 +108,7 @@ static void steam_run_every_runcb(void *object)
     PRINT_DEBUG("steam_networkingsockets_run_every_runcb\n");
 
     Steam_Networking_Sockets *steam_networkingsockets = (Steam_Networking_Sockets *)object;
-    steam_networkingsockets->RunCallbacks();
+    steam_networkingsockets->tick();
 }
 
 Steam_Networking_Sockets(class Settings *settings, class Networking *network, class SteamCallResults *callback_results, class SteamCallBacks *callbacks, class RunEveryRunCB *run_every_runcb, shared_between_client_server *sbcs)
@@ -224,7 +226,8 @@ HSteamNetConnection new_connect_socket(SteamNetworkingIdentity remote_identity, 
     socket.listen_socket_id = listen_socket_id;
     socket.remote_id = remote_id;
     socket.status = status;
-    socket.user_data = -1;
+    // What the game attached to the listen socket, or to every connection. A function it registered may take this for a pointer: it must never get the -1 of "nothing" instead.
+    socket.user_data = gp_net::config().number(k_ESteamNetworkingConfig_ConnectionUserData, 0, listen_socket_id, -1);
     socket.poll_group = k_HSteamNetPollGroup_Invalid;
     socket.created_by = settings->get_local_steam_id();
     socket.connect_request_last_sent = std::chrono::steady_clock::now();
@@ -265,7 +268,9 @@ void set_steamnetconnectioninfo(std::map<HSteamNetConnection, Connect_Socket>::i
     pInfo->m_idPOPRemote = 0;
     pInfo->m_idPOPRelay = 0;
     pInfo->m_eState = convert_status(connect_socket->second.status);
-    pInfo->m_eEndReason = 0; //TODO
+    // Only the two ends this library knows: closed by the other side, or no answer.
+    pInfo->m_eEndReason = connect_socket->second.status == CONNECT_SOCKET_CLOSED ? k_ESteamNetConnectionEnd_App_Generic
+        : connect_socket->second.status == CONNECT_SOCKET_TIMEDOUT ? k_ESteamNetConnectionEnd_Misc_Timeout : 0;
     pInfo->m_szEndDebug[0] = 0;
     sprintf(pInfo->m_szConnectionDescription, "%u", connect_socket->first);
 
@@ -283,6 +288,23 @@ void launch_callback(HSteamNetConnection m_hConn, enum connect_socket_status old
     data.m_eOldState = convert_status(old_status);
     set_steamnetconnectioninfo(connect_socket, &data.m_info);
     callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
+    gp_net::config().tell(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, data.m_hConn, connect_socket->second.listen_socket_id, &data, sizeof(data));
+}
+
+// The options a game gives with a new socket or connection. [handle] is returned, for the caller to return it.
+uint32 keep_options(uint32 handle, int scope, int nOptions, const SteamNetworkingConfigValue_t *pOptions)
+{
+    if (!handle || !pOptions) return handle;
+    for (int i = 0; i < nOptions; ++i) {
+        const void *value = pOptions[i].m_eDataType == k_ESteamNetworkingConfig_String ? (const void *)pOptions[i].m_val.m_string : (const void *)&pOptions[i].m_val;
+        gp_net::config().set(pOptions[i].m_eValue, scope, handle, pOptions[i].m_eDataType, value);
+    }
+    if (scope == k_ESteamNetworkingConfig_Connection) {
+        auto connect_socket = s->connect_sockets.find(handle);
+        if (connect_socket != s->connect_sockets.end())
+            connect_socket->second.user_data = gp_net::config().number(k_ESteamNetworkingConfig_ConnectionUserData, handle, 0, connect_socket->second.user_data);
+    }
+    return handle;
 }
 
 
@@ -348,7 +370,7 @@ HSteamListenSocket CreateListenSocketIP( const SteamNetworkingIPAddr &localAddre
 {
     PRINT_DEBUG("Steam_Networking_Sockets::CreateListenSocketIP\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    return new_listen_socket(SNS_DISABLED_PORT, localAddress.m_port);
+    return keep_options(new_listen_socket(SNS_DISABLED_PORT, localAddress.m_port), k_ESteamNetworkingConfig_ListenSocket, nOptions, pOptions);
 }
 
 /// Creates a connection and begins talking to a "server" over UDP at the
@@ -399,7 +421,7 @@ HSteamNetConnection ConnectByIPAddress( const SteamNetworkingIPAddr &address, in
     ip_id.SetIPAddr(address);
     HSteamNetConnection socket = new_connect_socket(ip_id, SNS_DISABLED_PORT, address.m_port);
     send_packet_new_connection(socket);
-    return socket;
+    return keep_options(socket, k_ESteamNetworkingConfig_Connection, nOptions, pOptions);
 }
 
 /// Like CreateListenSocketIP, but clients will connect using ConnectP2P
@@ -424,7 +446,7 @@ HSteamListenSocket CreateListenSocketP2P( int nVirtualPort, int nOptions, const 
     PRINT_DEBUG("Steam_Networking_Sockets::CreateListenSocketP2P %i\n", nVirtualPort);
     //TODO config options
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    return new_listen_socket(nVirtualPort, SNS_DISABLED_PORT);
+    return keep_options(new_listen_socket(nVirtualPort, SNS_DISABLED_PORT), k_ESteamNetworkingConfig_ListenSocket, nOptions, pOptions);
 }
 
 /// Begin connecting to a server that is identified using a platform-specific identifier.
@@ -469,8 +491,8 @@ HSteamNetConnection ConnectP2P( const SteamNetworkingIdentity *identityRemote, i
 HSteamNetConnection ConnectP2P( const SteamNetworkingIdentity &identityRemote, int nVirtualPort, int nOptions, const SteamNetworkingConfigValue_t *pOptions )
 {
     PRINT_DEBUG("Steam_Networking_Sockets::ConnectP2P %i\n", nVirtualPort);
-    //TODO config options
-    return ConnectP2P(identityRemote, nVirtualPort);
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    return keep_options(ConnectP2P(identityRemote, nVirtualPort), k_ESteamNetworkingConfig_Connection, nOptions, pOptions);
 }
 
 /// Creates a connection and begins talking to a remote destination.  The remote host
@@ -589,6 +611,7 @@ bool CloseConnection( HSteamNetConnection hPeer, int nReason, const char *pszDeb
     }
 
     s->connect_sockets.erase(connect_socket);
+    gp_net::config().forget(k_ESteamNetworkingConfig_Connection, hPeer);
     return true;
 }
 
@@ -635,6 +658,7 @@ bool CloseListenSocket( HSteamListenSocket hSocket )
     }
 
     s->listen_sockets.erase(conn);
+    gp_net::config().forget(k_ESteamNetworkingConfig_ListenSocket, hSocket);
     return true;
 }
 
@@ -666,6 +690,9 @@ int64 GetConnectionUserData( HSteamNetConnection hPeer )
 void SetConnectionName( HSteamNetConnection hPeer, const char *pszName )
 {
     PRINT_DEBUG("Steam_Networking_Sockets::SetConnectionName\n");
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    auto connect_socket = s->connect_sockets.find(hPeer);
+    if (connect_socket != s->connect_sockets.end()) connect_socket->second.name = pszName ? pszName : "";
 }
 
 
@@ -673,7 +700,14 @@ void SetConnectionName( HSteamNetConnection hPeer, const char *pszName )
 bool GetConnectionName( HSteamNetConnection hPeer, char *pszName, int nMaxLen )
 {
     PRINT_DEBUG("Steam_Networking_Sockets::GetConnectionName\n");
-    return false;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    auto connect_socket = s->connect_sockets.find(hPeer);
+    if (connect_socket == s->connect_sockets.end()) return false;
+    if (pszName && nMaxLen > 0) {
+        strncpy(pszName, connect_socket->second.name.c_str(), nMaxLen);
+        pszName[nMaxLen - 1] = 0;
+    }
+    return true;
 }
 
 
@@ -1036,6 +1070,7 @@ EResult GetConnectionRealTimeStatus( HSteamNetConnection hConn, SteamNetConnecti
         pStatus->m_flOutBytesPerSec = 0.0;
         pStatus->m_flInPacketsPerSec = 0.0;
         pStatus->m_flInBytesPerSec = 0.0;
+        pStatus->m_nSendRateBytesPerSecond = 256 * 1024; // the rate Valve's library starts with
         pStatus->m_cbPendingUnreliable = 0;
         pStatus->m_cbPendingReliable = 0;
         pStatus->m_cbSentUnackedReliable = 0.0;
@@ -1046,7 +1081,8 @@ EResult GetConnectionRealTimeStatus( HSteamNetConnection hConn, SteamNetConnecti
         //NOTE: need to implement GetQuickConnectionStatus seperately if this changes.
     }
 
-    //TODO: lanes
+    // Nothing ever waits here, on any lane.
+    if (pLanes) for (int i = 0; i < nLanes; ++i) pLanes[i] = SteamNetConnectionRealTimeLaneStatus_t{};
     return k_EResultOK;
 }
 
@@ -1979,6 +2015,9 @@ bool BeginAsyncRequestFakeIP( int nNumPorts )
 void GetFakeIP( int idxFirstPort, SteamNetworkingFakeIPResult_t *pInfo )
 {
     PRINT_DEBUG("TODO: %s\n", __FUNCTION__);
+    if (!pInfo) return;
+    memset(pInfo, 0, sizeof(*pInfo));
+    pInfo->m_eResult = k_EResultFail;
 }
 
 /// Create a listen socket that will listen for P2P connections sent
@@ -2014,7 +2053,9 @@ HSteamListenSocket CreateListenSocketP2PFakeIP( int idxFakePort, int nOptions, c
 EResult GetRemoteFakeIPForConnection( HSteamNetConnection hConn, SteamNetworkingIPAddr *pOutAddr )
 {
     PRINT_DEBUG("TODO: %s\n", __FUNCTION__);
-    return k_EResultNone;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (pOutAddr) pOutAddr->Clear();
+    return s->connect_sockets.count(hConn) ? k_EResultIPNotFound : k_EResultInvalidParam;
 }
 
 /// Get an interface that can be used like a UDP port to send/receive
@@ -2050,9 +2091,18 @@ void RunCallbacks( ISteamNetworkingSocketsCallbacks *pCallbacks )
 }
 
 
+// Called by a game that does not use SteamAPI_RunCallbacks for its connections.
 void RunCallbacks()
 {
-    //TODO: timeout unaccepted connections after a few seconds or so
+    {
+        std::lock_guard<std::recursive_mutex> lock(global_mutex);
+        tick();
+    }
+    gp_net::config().run();
+}
+
+void tick()
+{
     auto current_time = std::chrono::steady_clock::now();
     auto socket_conn = std::begin(s->connect_sockets);
     while (socket_conn != std::end(s->connect_sockets)) {
@@ -2060,6 +2110,10 @@ void RunCallbacks()
             send_packet_new_connection(socket_conn->first);
             socket_conn->second.connect_request_last_sent = current_time;
             socket_conn->second.connect_requests_sent += 1;
+        } else if (socket_conn->second.connect_requests_sent >= 10 && socket_conn->second.status == CONNECT_SOCKET_CONNECTING && socket_conn->second.created_by == settings->get_local_steam_id() && (std::chrono::duration_cast<std::chrono::milliseconds>(current_time - socket_conn->second.connect_request_last_sent).count() > 3000)) {
+            // GamePort: nobody answered in half a minute. Steam gives up too, and says so: a game that is never told shows "connecting" for ever.
+            socket_conn->second.status = CONNECT_SOCKET_TIMEDOUT;
+            launch_callback(socket_conn->first, CONNECT_SOCKET_CONNECTING);
         }
 
         ++socket_conn;

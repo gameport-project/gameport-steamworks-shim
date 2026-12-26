@@ -326,8 +326,8 @@ bool GetQuota( uint64 *pnTotalBytes, uint64 *puAvailableBytes )
 {
     PRINT_DEBUG("Steam_Remote_Storage::GetQuota\n");
     uint64 quota = 2 << 26;
-    *pnTotalBytes = quota;
-    *puAvailableBytes = (quota);
+    if (pnTotalBytes) *pnTotalBytes = quota;
+    if (puAvailableBytes) *puAvailableBytes = quota;
     return true;
 }
 
@@ -335,8 +335,8 @@ bool GetQuota( int32 *pnTotalBytes, int32 *puAvailableBytes )
 {
     PRINT_DEBUG("Steam_Remote_Storage::GetQuota\n");
     uint64 quota = 2 << 26;
-    *pnTotalBytes = quota;
-    *puAvailableBytes = (quota);
+    if (pnTotalBytes) *pnTotalBytes = quota;
+    if (puAvailableBytes) *puAvailableBytes = quota;
     return true;
 }
 
@@ -527,7 +527,9 @@ STEAM_CALL_RESULT( RemoteStoragePublishFileProgress_t )
 SteamAPICall_t	PublishWorkshopFile( const char *pchFile, const char *pchPreviewFile, AppId_t nConsumerAppId, const char *pchTitle, const char *pchDescription, ERemoteStoragePublishedFileVisibility eVisibility, SteamParamStringArray_t *pTags, EWorkshopFileType eWorkshopFileType )
 {
     PRINT_DEBUG("Steam_Remote_Storage::PublishWorkshopFile\n");
-    return 0;
+    RemoteStoragePublishFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 PublishedFileUpdateHandle_t CreatePublishedFileUpdateRequest( PublishedFileId_t unPublishedFileId )
@@ -545,13 +547,17 @@ bool UpdatePublishedFileFile( PublishedFileUpdateHandle_t updateHandle, const ch
 SteamAPICall_t	PublishFile( const char *pchFile, const char *pchPreviewFile, AppId_t nConsumerAppId, const char *pchTitle, const char *pchDescription, ERemoteStoragePublishedFileVisibility eVisibility, SteamParamStringArray_t *pTags )
 {
     PRINT_DEBUG("Steam_Remote_Storage::PublishFile\n");
-    return 0;
+    RemoteStoragePublishFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 SteamAPICall_t	PublishWorkshopFile( const char *pchFile, const char *pchPreviewFile, AppId_t nConsumerAppId, const char *pchTitle, const char *pchDescription, SteamParamStringArray_t *pTags )
 {
     PRINT_DEBUG("Steam_Remote_Storage::PublishWorkshopFile old\n");
-    return 0;
+    RemoteStoragePublishFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 SteamAPICall_t	UpdatePublishedFile( RemoteStorageUpdatePublishedFileRequest_t updatePublishedFileRequest )
@@ -594,7 +600,9 @@ STEAM_CALL_RESULT( RemoteStorageUpdatePublishedFileResult_t )
 SteamAPICall_t	CommitPublishedFileUpdate( PublishedFileUpdateHandle_t updateHandle )
 {
     PRINT_DEBUG("Steam_Remote_Storage::CommitPublishedFileUpdate\n");
-    return 0;
+    RemoteStorageUpdatePublishedFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 // Gets published file details for the given publishedfileid.  If unMaxSecondsOld is greater than 0,
@@ -605,7 +613,10 @@ SteamAPICall_t	GetPublishedFileDetails( PublishedFileId_t unPublishedFileId, uin
 {
     PRINT_DEBUG("Steam_Remote_Storage::GetPublishedFileDetails %llu\n", unPublishedFileId);
     //TODO: check what this function really returns
-    return 0;
+    RemoteStorageGetPublishedFileDetailsResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = unPublishedFileId;
+    return answer_call(callback_results, data);
 /*
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     RemoteStorageGetPublishedFileDetailsResult_t data = {};
@@ -626,7 +637,10 @@ STEAM_CALL_RESULT( RemoteStorageDeletePublishedFileResult_t )
 SteamAPICall_t	DeletePublishedFile( PublishedFileId_t unPublishedFileId )
 {
     PRINT_DEBUG("Steam_Remote_Storage::DeletePublishedFile\n");
-    return 0;
+    RemoteStorageDeletePublishedFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = unPublishedFileId;
+    return answer_call(callback_results, data);
 }
 
 // enumerate the files that the current user published with this app
@@ -647,7 +661,10 @@ STEAM_CALL_RESULT( RemoteStorageSubscribePublishedFileResult_t )
 SteamAPICall_t	SubscribePublishedFile( PublishedFileId_t unPublishedFileId )
 {
     PRINT_DEBUG("Steam_Remote_Storage::SubscribePublishedFile\n");
-    return 0;
+    RemoteStorageSubscribePublishedFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = unPublishedFileId;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoteStorageEnumerateUserSubscribedFilesResult_t )
@@ -668,7 +685,10 @@ STEAM_CALL_RESULT( RemoteStorageUnsubscribePublishedFileResult_t )
 SteamAPICall_t	UnsubscribePublishedFile( PublishedFileId_t unPublishedFileId )
 {
     PRINT_DEBUG("Steam_Remote_Storage::UnsubscribePublishedFile\n");
-    return 0;
+    RemoteStorageUnsubscribePublishedFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = unPublishedFileId;
+    return answer_call(callback_results, data);
 }
 
 bool UpdatePublishedFileSetChangeDescription( PublishedFileUpdateHandle_t updateHandle, const char *pchChangeDescription )
@@ -681,21 +701,30 @@ STEAM_CALL_RESULT( RemoteStorageGetPublishedItemVoteDetailsResult_t )
 SteamAPICall_t	GetPublishedItemVoteDetails( PublishedFileId_t unPublishedFileId )
 {
     PRINT_DEBUG("Steam_Remote_Storage::GetPublishedItemVoteDetails\n");
-    return 0;
+    RemoteStorageGetPublishedItemVoteDetailsResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_unPublishedFileId = unPublishedFileId;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoteStorageUpdateUserPublishedItemVoteResult_t )
 SteamAPICall_t	UpdateUserPublishedItemVote( PublishedFileId_t unPublishedFileId, bool bVoteUp )
 {
     PRINT_DEBUG("Steam_Remote_Storage::UpdateUserPublishedItemVote\n");
-    return 0;
+    RemoteStorageUpdateUserPublishedItemVoteResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = unPublishedFileId;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoteStorageGetPublishedItemVoteDetailsResult_t )
 SteamAPICall_t	GetUserPublishedItemVoteDetails( PublishedFileId_t unPublishedFileId )
 {
     PRINT_DEBUG("Steam_Remote_Storage::GetUserPublishedItemVoteDetails\n");
-    return 0;
+    RemoteStorageUserVoteDetails_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = unPublishedFileId;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoteStorageEnumerateUserPublishedFilesResult_t )
@@ -722,28 +751,39 @@ STEAM_CALL_RESULT( RemoteStoragePublishFileProgress_t )
 SteamAPICall_t	PublishVideo( EWorkshopVideoProvider eVideoProvider, const char *pchVideoAccount, const char *pchVideoIdentifier, const char *pchPreviewFile, AppId_t nConsumerAppId, const char *pchTitle, const char *pchDescription, ERemoteStoragePublishedFileVisibility eVisibility, SteamParamStringArray_t *pTags )
 {
     PRINT_DEBUG("Steam_Remote_Storage::PublishVideo\n");
-    return 0;
+    RemoteStoragePublishFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoteStoragePublishFileProgress_t )
 SteamAPICall_t	PublishVideo(const char *pchFileName, const char *pchPreviewFile, AppId_t nConsumerAppId, const char *pchTitle, const char *pchDescription, ERemoteStoragePublishedFileVisibility eVisibility, SteamParamStringArray_t *pTags )
 {
     PRINT_DEBUG("Steam_Remote_Storage::PublishVideo old\n");
-    return 0;
+    RemoteStoragePublishFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoteStorageSetUserPublishedFileActionResult_t )
 SteamAPICall_t	SetUserPublishedFileAction( PublishedFileId_t unPublishedFileId, EWorkshopFileAction eAction )
 {
     PRINT_DEBUG("Steam_Remote_Storage::SetUserPublishedFileAction\n");
-    return 0;
+    RemoteStorageSetUserPublishedFileActionResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = unPublishedFileId;
+    data.m_eAction = eAction;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoteStorageEnumeratePublishedFilesByUserActionResult_t )
 SteamAPICall_t	EnumeratePublishedFilesByUserAction( EWorkshopFileAction eAction, uint32 unStartIndex )
 {
     PRINT_DEBUG("Steam_Remote_Storage::EnumeratePublishedFilesByUserAction\n");
-    return 0;
+    RemoteStorageEnumeratePublishedFilesByUserActionResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_eAction = eAction;
+    return answer_call(callback_results, data);
 }
 
 // this method enumerates the public view of workshop files
@@ -751,7 +791,9 @@ STEAM_CALL_RESULT( RemoteStorageEnumerateWorkshopFilesResult_t )
 SteamAPICall_t	EnumeratePublishedWorkshopFiles( EWorkshopEnumerationType eEnumerationType, uint32 unStartIndex, uint32 unCount, uint32 unDays, SteamParamStringArray_t *pTags, SteamParamStringArray_t *pUserTags )
 {
     PRINT_DEBUG("Steam_Remote_Storage::EnumeratePublishedWorkshopFiles\n");
-    return 0;
+    RemoteStorageEnumerateWorkshopFilesResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 
@@ -759,7 +801,10 @@ STEAM_CALL_RESULT( RemoteStorageDownloadUGCResult_t )
 SteamAPICall_t UGCDownloadToLocation( UGCHandle_t hContent, const char *pchLocation, uint32 unPriority )
 {
     PRINT_DEBUG("Steam_Remote_Storage::UGCDownloadToLocation\n");
-    return 0;
+    RemoteStorageDownloadUGCResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_hFile = hContent;
+    return answer_call(callback_results, data);
 }
 
 // Cloud dynamic state change notification

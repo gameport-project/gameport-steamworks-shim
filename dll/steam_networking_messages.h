@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "base.h"
+#include "gp_net_config.h"
 
 #define NETWORKING_MESSAGES_TIMEOUT 30.0
 
@@ -26,6 +27,7 @@ struct Steam_Message_Connection {
     std::list<int> channels;
     bool accepted = false;
     bool dead = false;
+    bool timed_out = false;
 
     unsigned id;
     unsigned remote_id = 0;
@@ -86,6 +88,19 @@ Steam_Networking_Messages(class Settings *settings, class Networking *network, c
     this->run_every_runcb->remove(&Steam_Networking_Messages::steam_run_every_runcb, this);
 }
 
+// Tells the other side the number of our session: to open one, or to answer the one it opens.
+void send_handshake(const Steam_Message_Connection &con, bool answer)
+{
+    Common_Message msg;
+    msg.set_source_id(settings->get_local_steam_id().ConvertToUint64());
+    msg.set_dest_id(con.remote_identity.GetSteamID64());
+    msg.set_allocated_networking_messages(new Networking_Messages);
+    msg.mutable_networking_messages()->set_type(answer ? Networking_Messages::CONNECTION_ACCEPT : Networking_Messages::CONNECTION_NEW);
+    msg.mutable_networking_messages()->set_channel(0);
+    msg.mutable_networking_messages()->set_id_from(con.id);
+    network->sendTo(&msg, true);
+}
+
 std::map<CSteamID, Steam_Message_Connection>::iterator find_or_create_message_connection(SteamNetworkingIdentity identityRemote, bool incoming, bool restartbroken)
 {
     auto conn = connections.find(identityRemote.GetSteamID());
@@ -96,18 +111,7 @@ std::map<CSteamID, Steam_Message_Connection>::iterator find_or_create_message_co
         con.id = id_counter;
         connections[identityRemote.GetSteamID()] = con;
 
-        Common_Message msg;
-        msg.set_source_id(settings->get_local_steam_id().ConvertToUint64());
-        msg.set_dest_id(con.remote_identity.GetSteamID64());
-        msg.set_allocated_networking_messages(new Networking_Messages);
-        if (incoming) {
-            msg.mutable_networking_messages()->set_type(Networking_Messages::CONNECTION_ACCEPT);
-        } else {
-            msg.mutable_networking_messages()->set_type(Networking_Messages::CONNECTION_NEW);
-        }
-        msg.mutable_networking_messages()->set_channel(0);
-        msg.mutable_networking_messages()->set_id_from(con.id);
-        network->sendTo(&msg, true);
+        send_handshake(con, incoming);
 
         conn = connections.find(identityRemote.GetSteamID());
 
@@ -115,6 +119,7 @@ std::map<CSteamID, Steam_Message_Connection>::iterator find_or_create_message_co
             SteamNetworkingMessagesSessionRequest_t data;
             data.m_identityRemote = con.remote_identity;
             callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
+            gp_net::config().tell(k_ESteamNetworkingConfig_Callback_MessagesSessionRequest, 0, 0, &data, sizeof(data));
         }
     }
 
@@ -323,8 +328,11 @@ bool CloseChannelWithUser( const SteamNetworkingIdentity &identityRemote, int nL
 {
     PRINT_DEBUG("Steam_Networking_Messages::CloseChannelWithUser\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    //TODO
-    return false;
+    auto conn = connections.find(identityRemote.GetSteamID());
+    if (conn == connections.end()) return false;
+    // What waited on this channel is dropped. The session stays until CloseSessionWithUser: the other channels may be in use.
+    conn->second.data.erase(nLocalChannel);
+    return true;
 }
 
 /// Returns information about the latest state of a connection, if any, with the given peer.
@@ -345,19 +353,8 @@ ESteamNetworkingConnectionState GetSessionConnectionInfo( const SteamNetworkingI
         return k_ESteamNetworkingConnectionState_None;
     }
 
-    ESteamNetworkingConnectionState state = k_ESteamNetworkingConnectionState_Connected;
-    if (conn->second.remote_id == 0 || !conn->second.accepted) {
-        state = k_ESteamNetworkingConnectionState_Connecting;
-    } else if (conn->second.dead) {
-        state = k_ESteamNetworkingConnectionState_ClosedByPeer;
-    }
-
-    if (pConnectionInfo) {
-        memset(pConnectionInfo, 0, sizeof(SteamNetConnectionInfo_t));
-        pConnectionInfo->m_eState = state;
-        pConnectionInfo->m_identityRemote = conn->second.remote_identity;
-        //TODO
-    }
+    const ESteamNetworkingConnectionState state = state_of(conn->second);
+    if (pConnectionInfo) fill_info(conn->second, pConnectionInfo);
 
     if (pQuickStatus) {
         memset(pQuickStatus, 0, sizeof(SteamNetConnectionRealTimeStatus_t));
@@ -368,15 +365,41 @@ ESteamNetworkingConnectionState GetSessionConnectionInfo( const SteamNetworkingI
         //TODO
     }
 
+    return state;
+}
+
+static ESteamNetworkingConnectionState state_of(const Steam_Message_Connection &conn)
+{
+    if (conn.dead) return conn.timed_out ? k_ESteamNetworkingConnectionState_ProblemDetectedLocally : k_ESteamNetworkingConnectionState_ClosedByPeer;
+    if (conn.remote_id == 0 || !conn.accepted) return k_ESteamNetworkingConnectionState_Connecting;
     return k_ESteamNetworkingConnectionState_Connected;
 }
 
-void end_connection(CSteamID steam_id)
+static void fill_info(const Steam_Message_Connection &conn, SteamNetConnectionInfo_t *info)
+{
+    memset(info, 0, sizeof(SteamNetConnectionInfo_t));
+    info->m_eState = state_of(conn);
+    info->m_identityRemote = conn.remote_identity;
+    if (conn.dead) info->m_eEndReason = conn.timed_out ? k_ESteamNetConnectionEnd_Misc_Timeout : k_ESteamNetConnectionEnd_App_Generic;
+}
+
+// The session is lost, and the game is told once. Not when the other side closed it properly: Steam's event is for a session that fails.
+void fail_connection(Steam_Message_Connection &conn, bool timed_out, bool closed = false)
+{
+    if (conn.dead) return;
+    conn.dead = true;
+    conn.timed_out = timed_out;
+    if (closed) return;
+    SteamNetworkingMessagesSessionFailed_t data = {};
+    fill_info(conn, &data.m_info);
+    callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
+    gp_net::config().tell(k_ESteamNetworkingConfig_Callback_MessagesSessionFailed, 0, 0, &data, sizeof(data));
+}
+
+void end_connection(CSteamID steam_id, bool closed)
 {
     auto conn = connections.find(steam_id);
-    if (conn != connections.end()) {
-        conn->second.dead = true;
-    }
+    if (conn != connections.end()) fail_connection(conn->second, false, closed);
 }
 
 void RunCallbacks()
@@ -399,6 +422,8 @@ void RunCallbacks()
         if (!conn->second.accepted && check_timedout(conn->second.created, NETWORKING_MESSAGES_TIMEOUT)) {
             conn = connections.erase(conn);
         } else {
+            // Opened by the game, and nobody answered: Steam gives up too, and says so.
+            if (conn->second.accepted && !conn->second.remote_id && check_timedout(conn->second.created, NETWORKING_MESSAGES_TIMEOUT)) fail_connection(conn->second, true);
             ++conn;
         }
     }
@@ -412,7 +437,7 @@ void Callback(Common_Message *msg)
         }
 
         if (msg->low_level().type() == Low_Level::DISCONNECT) {
-            end_connection((uint64)msg->source_id());
+            end_connection((uint64)msg->source_id(), false);
         }
     }
 
@@ -421,20 +446,26 @@ void Callback(Common_Message *msg)
         if (msg->networking_messages().type() == Networking_Messages::CONNECTION_NEW) {
             SteamNetworkingIdentity identity;
             identity.SetSteamID64(msg->source_id());
+            // The session may still be open here while the other side came back with a new one: it is answered all the same, or it would wait for ever.
+            const bool known = connections.count(identity.GetSteamID()) != 0;
             auto conn = find_or_create_message_connection(identity, true, false);
+            if (known) send_handshake(conn->second, true);
             conn->second.remote_id = msg->networking_messages().id_from();
             conn->second.dead = false;
+            conn->second.timed_out = false;
         }
 
         if (msg->networking_messages().type() == Networking_Messages::CONNECTION_ACCEPT) {
             auto conn = connections.find((uint64)msg->source_id());
             if (conn != connections.end()) {
                 conn->second.remote_id = msg->networking_messages().id_from();
+                // A late answer: the session works after all.
+                if (conn->second.timed_out) conn->second.dead = conn->second.timed_out = false;
             }
         }
 
         if (msg->networking_messages().type() == Networking_Messages::CONNECTION_END) {
-            end_connection((uint64)msg->source_id());
+            end_connection((uint64)msg->source_id(), true);
         }
 
         if (msg->networking_messages().type() == Networking_Messages::DATA) {

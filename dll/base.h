@@ -302,6 +302,13 @@ public:
 };
 
 
+// GamePort: the answer to a call that this library cannot serve. Without one, a game that waits for it waits for ever.
+template <class T> SteamAPICall_t answer_call(SteamCallResults *results, T data)
+{
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    return results->addCallResult(T::k_iCallback, &data, sizeof(data));
+}
+
 struct Steam_Call_Back {
     std::vector<class CCallbackBase *> callbacks;
     std::vector<std::vector<char>> results;

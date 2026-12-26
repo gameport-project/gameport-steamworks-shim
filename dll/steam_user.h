@@ -502,7 +502,7 @@ SteamAPICall_t RequestEncryptedAppTicket( void *pDataToInclude, int cbDataToIncl
         AppId_t appid;
         bool available;
         std::string name;
-        if (!settings->getDLC(appid, appid, available, name)) break;
+        if (!settings->getDLC(i, appid, available, name)) break;
         ticket.TicketV4.AppIDs.emplace_back(appid);
     }
 
@@ -574,7 +574,10 @@ STEAM_CALL_RESULT( StoreAuthURLResponse_t )
 SteamAPICall_t RequestStoreAuthURL( const char *pchRedirectURL )
 {
     PRINT_DEBUG("RequestStoreAuthURL\n");
-    return 0;
+    // The page itself, without the signing in Steam would add to the address.
+    StoreAuthURLResponse_t data = {};
+    if (pchRedirectURL) strncpy(data.m_szURL, pchRedirectURL, sizeof(data.m_szURL) - 1);
+    return answer_call(callback_results, data);
 }
 
 // gets whether the users phone number is verified 
@@ -609,7 +612,10 @@ STEAM_CALL_RESULT( MarketEligibilityResponse_t )
 SteamAPICall_t GetMarketEligibility()
 {
     PRINT_DEBUG("GetMarketEligibility\n");
-    return 0;
+    MarketEligibilityResponse_t data = {};
+    data.m_bAllowed = false;
+    data.m_eNotAllowedReason = k_EMarketNotAllowedReason_TemporaryFailure;
+    return answer_call(callback_results, data);
 }
 
 // Retrieves anti indulgence / duration control for current user
@@ -617,7 +623,12 @@ STEAM_CALL_RESULT( DurationControl_t )
 SteamAPICall_t GetDurationControl()
 {
     PRINT_DEBUG("GetDurationControl\n");
-    return 0;
+    // What Steam says of everyone the Chinese rules do not apply to.
+    DurationControl_t data = {};
+    data.m_eResult = k_EResultOK;
+    data.m_appid = settings->get_local_game_id().AppID();
+    data.m_bApplicable = false;
+    return answer_call(callback_results, data);
 }
 
 // Advise steam china duration control system about the online state of the game.

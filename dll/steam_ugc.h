@@ -572,7 +572,9 @@ STEAM_CALL_RESULT( CreateItemResult_t )
 SteamAPICall_t CreateItem( AppId_t nConsumerAppId, EWorkshopFileType eFileType )
 {
     PRINT_DEBUG("Steam_UGC::CreateItem\n");
-    return 0;
+    CreateItemResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
  // create new item for this app with no content attached yet
 
@@ -732,7 +734,9 @@ STEAM_CALL_RESULT( SubmitItemUpdateResult_t )
 SteamAPICall_t SubmitItemUpdate( UGCUpdateHandle_t handle, const char *pchChangeNote )
 {
     PRINT_DEBUG("Steam_UGC::SubmitItemUpdate\n");
-    return 0;
+    SubmitItemUpdateResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
  // commit update process started with StartItemUpdate()
 
@@ -750,7 +754,11 @@ STEAM_CALL_RESULT( SetUserItemVoteResult_t )
 SteamAPICall_t SetUserItemVote( PublishedFileId_t nPublishedFileID, bool bVoteUp )
 {
     PRINT_DEBUG("Steam_UGC::SetUserItemVote\n");
-    return 0;
+    SetUserItemVoteResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nPublishedFileID;
+    data.m_bVoteUp = bVoteUp;
+    return answer_call(callback_results, data);
 }
 
 
@@ -758,7 +766,10 @@ STEAM_CALL_RESULT( GetUserItemVoteResult_t )
 SteamAPICall_t GetUserItemVote( PublishedFileId_t nPublishedFileID )
 {
     PRINT_DEBUG("Steam_UGC::GetUserItemVote\n");
-    return 0;
+    GetUserItemVoteResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nPublishedFileID;
+    return answer_call(callback_results, data);
 }
 
 
@@ -766,7 +777,11 @@ STEAM_CALL_RESULT( UserFavoriteItemsListChanged_t )
 SteamAPICall_t AddItemToFavorites( AppId_t nAppId, PublishedFileId_t nPublishedFileID )
 {
     PRINT_DEBUG("Steam_UGC::AddItemToFavorites\n");
-    return 0;
+    UserFavoriteItemsListChanged_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nPublishedFileID;
+    data.m_bWasAddRequest = true;
+    return answer_call(callback_results, data);
 }
 
 
@@ -774,7 +789,10 @@ STEAM_CALL_RESULT( UserFavoriteItemsListChanged_t )
 SteamAPICall_t RemoveItemFromFavorites( AppId_t nAppId, PublishedFileId_t nPublishedFileID )
 {
     PRINT_DEBUG("Steam_UGC::RemoveItemFromFavorites\n");
-    return 0;
+    UserFavoriteItemsListChanged_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nPublishedFileID;
+    return answer_call(callback_results, data);
 }
 
 
@@ -980,14 +998,22 @@ STEAM_CALL_RESULT( AddUGCDependencyResult_t )
 SteamAPICall_t AddDependency( PublishedFileId_t nParentPublishedFileID, PublishedFileId_t nChildPublishedFileID )
 {
     PRINT_DEBUG("Steam_UGC::AddDependency\n");
-    return 0;
+    AddUGCDependencyResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nParentPublishedFileID;
+    data.m_nChildPublishedFileId = nChildPublishedFileID;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoveUGCDependencyResult_t )
 SteamAPICall_t RemoveDependency( PublishedFileId_t nParentPublishedFileID, PublishedFileId_t nChildPublishedFileID )
 {
     PRINT_DEBUG("Steam_UGC::RemoveDependency\n");
-    return 0;
+    RemoveUGCDependencyResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nParentPublishedFileID;
+    data.m_nChildPublishedFileId = nChildPublishedFileID;
+    return answer_call(callback_results, data);
 }
 
 
@@ -996,14 +1022,22 @@ STEAM_CALL_RESULT( AddAppDependencyResult_t )
 SteamAPICall_t AddAppDependency( PublishedFileId_t nPublishedFileID, AppId_t nAppID )
 {
     PRINT_DEBUG("Steam_UGC::AddAppDependency\n");
-    return 0;
+    AddAppDependencyResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nPublishedFileID;
+    data.m_nAppID = nAppID;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( RemoveAppDependencyResult_t )
 SteamAPICall_t RemoveAppDependency( PublishedFileId_t nPublishedFileID, AppId_t nAppID )
 {
     PRINT_DEBUG("Steam_UGC::RemoveAppDependency\n");
-    return 0;
+    RemoveAppDependencyResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nPublishedFileID;
+    data.m_nAppID = nAppID;
+    return answer_call(callback_results, data);
 }
 
 // request app dependencies. note that whatever callback you register for GetAppDependenciesResult_t may be called multiple times
@@ -1012,7 +1046,10 @@ STEAM_CALL_RESULT( GetAppDependenciesResult_t )
 SteamAPICall_t GetAppDependencies( PublishedFileId_t nPublishedFileID )
 {
     PRINT_DEBUG("Steam_UGC::GetAppDependencies\n");
-    return 0;
+    GetAppDependenciesResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nPublishedFileID;
+    return answer_call(callback_results, data);
 }
 
 
@@ -1021,7 +1058,10 @@ STEAM_CALL_RESULT( DeleteItemResult_t )
 SteamAPICall_t DeleteItem( PublishedFileId_t nPublishedFileID )
 {
     PRINT_DEBUG("Steam_UGC::DeleteItem\n");
-    return 0;
+    DeleteItemResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nPublishedFileId = nPublishedFileID;
+    return answer_call(callback_results, data);
 }
 
 // Show the app's latest Workshop EULA to the user in an overlay window, where they can accept it or not
@@ -1036,7 +1076,10 @@ STEAM_CALL_RESULT( WorkshopEULAStatus_t )
 SteamAPICall_t GetWorkshopEULAStatus()
 {
     PRINT_DEBUG("%s\n", __FUNCTION__);
-    return 0;
+    WorkshopEULAStatus_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nAppID = settings->get_local_game_id().AppID();
+    return answer_call(callback_results, data);
 }
 
 

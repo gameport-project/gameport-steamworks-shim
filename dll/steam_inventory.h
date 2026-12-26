@@ -681,7 +681,10 @@ bool GetItemDefinitionIDs(
 bool GetItemDefinitionProperty( SteamItemDef_t iDefinition, const char *pchPropertyName,
     STEAM_OUT_STRING_COUNT(punValueBufferSizeOut) char *pchValueBuffer, uint32 *punValueBufferSizeOut )
 {
-    PRINT_DEBUG("GetItemDefinitionProperty %i %s\n", iDefinition, pchPropertyName);
+    PRINT_DEBUG("GetItemDefinitionProperty %i %s\n", iDefinition, pchPropertyName ? pchPropertyName : "(list)");
+    if (!punValueBufferSizeOut) return false;
+    // No room to write in: the size needed is answered, as without a buffer.
+    if (!*punValueBufferSizeOut) pchValueBuffer = nullptr;
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
 
     auto item = defined_items.find(std::to_string(iDefinition));
@@ -780,7 +783,10 @@ STEAM_CALL_RESULT( SteamInventoryEligiblePromoItemDefIDs_t )
 SteamAPICall_t RequestEligiblePromoItemDefinitionsIDs( CSteamID steamID )
 {
     PRINT_DEBUG("RequestEligiblePromoItemDefinitionsIDs\n");
-    return 0;
+    SteamInventoryEligiblePromoItemDefIDs_t data = {};
+    data.m_result = k_EResultFail;
+    data.m_steamID = steamID;
+    return answer_call(callback_results, data);
 }
 
 
@@ -806,7 +812,9 @@ STEAM_CALL_RESULT( SteamInventoryStartPurchaseResult_t )
 SteamAPICall_t StartPurchase( STEAM_ARRAY_COUNT(unArrayLength) const SteamItemDef_t *pArrayItemDefs, STEAM_ARRAY_COUNT(unArrayLength) const uint32 *punArrayQuantity, uint32 unArrayLength )
 {
     PRINT_DEBUG("StartPurchase\n");
-    return 0;
+    SteamInventoryStartPurchaseResult_t data = {};
+    data.m_result = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 

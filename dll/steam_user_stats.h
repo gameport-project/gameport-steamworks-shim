@@ -82,6 +82,7 @@ private:
     class Steam_Overlay* overlay;
 
     std::vector<struct Steam_Leaderboard> leaderboards;
+    std::vector<std::string> newly_earned; // earned since the last StoreStats, which tells the game about each
 
     nlohmann::json defined_achievements;
     nlohmann::json user_achievements;
@@ -442,18 +443,18 @@ bool UpdateAvgRateStat( const char *pchName, float flCountThisSession, double dS
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
 
     char data[sizeof(float) + sizeof(float) + sizeof(double)];
-    int read_data = local_storage->get_data(Local_Storage::stats_storage_folder, stat_name, (char* )data, sizeof(*data));
+    int read_data = local_storage->get_data(Local_Storage::stats_storage_folder, stat_name, (char* )data, sizeof(data));
     float oldcount = 0;
     double oldsessionlength = 0;
     if (read_data == sizeof(data)) {
         memcpy(&oldcount, data + sizeof(float), sizeof(oldcount));
-        memcpy(&oldsessionlength, data + sizeof(float) + sizeof(double), sizeof(oldsessionlength));
+        memcpy(&oldsessionlength, data + sizeof(float) * 2, sizeof(oldsessionlength));
     }
 
     oldcount += flCountThisSession;
     oldsessionlength += dSessionLength;
 
-    float average = oldcount / oldsessionlength;
+    float average = oldsessionlength > 0 ? oldcount / oldsessionlength : 0;
     memcpy(data, &average, sizeof(average));
     memcpy(data + sizeof(float), &oldcount, sizeof(oldcount));
     memcpy(data + sizeof(float) * 2, &oldsessionlength, sizeof(oldsessionlength));
@@ -510,6 +511,7 @@ bool SetAchievement( const char *pchName )
                 overlay->AddAchievementNotification(it.value());
 #endif
                 save_achievements();
+                if (std::find(newly_earned.begin(), newly_earned.end(), pch_name) == newly_earned.end()) newly_earned.push_back(pch_name);
             }
 
             return true;
@@ -533,6 +535,7 @@ bool ClearAchievement( const char *pchName )
         if (it != defined_achievements.end()) {
             user_achievements[pch_name]["earned"] = false;
             user_achievements[pch_name]["earned_time"] = static_cast<uint32>(0);
+            newly_earned.erase(std::remove(newly_earned.begin(), newly_earned.end(), pch_name), newly_earned.end());
             save_achievements();
             return true;
         }
@@ -586,6 +589,14 @@ bool StoreStats()
     data.m_nGameID = settings->get_local_game_id().ToUint64();
     data.m_eResult = k_EResultOK;
     callbacks->addCBResult(data.k_iCallback, &data, sizeof(data), 0.01);
+
+    for (auto &name : newly_earned) {
+        UserAchievementStored_t stored = {};
+        stored.m_nGameID = data.m_nGameID;
+        strncpy(stored.m_rgchAchievementName, name.c_str(), k_cchStatNameMax - 1);
+        callbacks->addCBResult(stored.k_iCallback, &stored, sizeof(stored), 0.01);
+    }
+    newly_earned.clear();
     return true;
 }
 
@@ -666,26 +677,23 @@ bool IndicateAchievementProgress( const char *pchName, uint32 nCurProgress, uint
         if (it != defined_achievements.end()) {
             bool achieved = false;
             if ( ach != user_achievements.end()) {
-                bool achieved = ach->value("earned", false);
+                achieved = ach->value("earned", false);
             }
+            // Steam refuses it for an achievement the player already has.
+            if (achieved) return false;
 
             UserAchievementStored_t data = {};
             data.m_nGameID = settings->get_local_game_id().ToUint64();
             data.m_bGroupAchievement = false;
-            strncpy(data.m_rgchAchievementName, pch_name.c_str(), k_cchStatNameMax);
+            strncpy(data.m_rgchAchievementName, pch_name.c_str(), k_cchStatNameMax - 1);
 
-            if (achieved) {
-                data.m_nCurProgress = 0;
-                data.m_nMaxProgress = 0;
-            } else {
-                user_achievements[pch_name]["progress"] = nCurProgress;
-                user_achievements[pch_name]["max_progress"] = nMaxProgress;
-                data.m_nCurProgress = nCurProgress;
-                data.m_nMaxProgress = nMaxProgress;
-            }
+            user_achievements[pch_name]["progress"] = nCurProgress;
+            user_achievements[pch_name]["max_progress"] = nMaxProgress;
+            data.m_nCurProgress = nCurProgress;
+            data.m_nMaxProgress = nMaxProgress;
 
             save_achievements();
-            callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
+            callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
             return true;
         }
     } catch (...) {}
@@ -903,7 +911,9 @@ const char * GetLeaderboardName( SteamLeaderboard_t hSteamLeaderboard )
 int GetLeaderboardEntryCount( SteamLeaderboard_t hSteamLeaderboard )
 {
     PRINT_DEBUG("GetLeaderboardEntryCount\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (hSteamLeaderboard > leaderboards.size() || hSteamLeaderboard <= 0) return 0;
+    return leaderboards[hSteamLeaderboard - 1].self_score.steam_id.IsValid() ? 1 : 0;
 }
 
 
@@ -995,13 +1005,14 @@ bool GetDownloadedLeaderboardEntry( SteamLeaderboardEntries_t hSteamLeaderboardE
     PRINT_DEBUG("GetDownloadedLeaderboardEntry\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     if (hSteamLeaderboardEntries > leaderboards.size() || hSteamLeaderboardEntries <= 0) return false;
-    if (index > 0) return false;
+    if (index != 0 || !pLeaderboardEntry) return false;
 
     LeaderboardEntry_t entry = {};
     entry.m_steamIDUser = leaderboards[hSteamLeaderboardEntries - 1].self_score.steam_id;
     entry.m_nGlobalRank = 1;
     entry.m_nScore = leaderboards[hSteamLeaderboardEntries - 1].self_score.score;
-    for (int i = 0; i < leaderboards[hSteamLeaderboardEntries - 1].self_score.score_details.size() && i < cDetailsMax; ++i) {
+    entry.m_cDetails = leaderboards[hSteamLeaderboardEntries - 1].self_score.score_details.size();
+    for (int i = 0; pDetails && i < leaderboards[hSteamLeaderboardEntries - 1].self_score.score_details.size() && i < cDetailsMax; ++i) {
         pDetails[i] = leaderboards[hSteamLeaderboardEntries - 1].self_score.score_details[i];
     }
 
@@ -1030,7 +1041,10 @@ SteamAPICall_t UploadLeaderboardScore( SteamLeaderboard_t hSteamLeaderboard, ELe
 
     bool changed = false;
     if (eLeaderboardUploadScoreMethod == k_ELeaderboardUploadScoreMethodKeepBest) {
-        if (leaderboards[hSteamLeaderboard - 1].self_score.score <= score.score) {
+        // The best is the lowest where the board says so (a race), and a first score is always kept, whatever its sign.
+        const Steam_Leaderboard &board = leaderboards[hSteamLeaderboard - 1];
+        const bool better = board.sort_method == k_ELeaderboardSortMethodAscending ? score.score <= board.self_score.score : score.score >= board.self_score.score;
+        if (!board.self_score.steam_id.IsValid() || better) {
             leaderboards[hSteamLeaderboard - 1].self_score = score;
             changed = true;
         }
@@ -1102,7 +1116,10 @@ STEAM_CALL_RESULT( GlobalAchievementPercentagesReady_t )
 SteamAPICall_t RequestGlobalAchievementPercentages()
 {
     PRINT_DEBUG("RequestGlobalAchievementPercentages\n");
-    return 0;
+    GlobalAchievementPercentagesReady_t data = {};
+    data.m_nGameID = settings->get_local_game_id().ToUint64();
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 

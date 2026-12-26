@@ -958,6 +958,7 @@ bool Steam_Client::BShutdownIfAllPipesClosed()
 #ifdef GP_VOICE
         gp_voice::shutdown();
 #endif
+        gp_net::config().clear();
 
         PRINT_DEBUG("all pipes closed\n");
         return true;
@@ -1753,7 +1754,7 @@ void Steam_Client::UnregisterCallResult( class CCallbackBase *pCallback, SteamAP
 
 void Steam_Client::RunCallbacks(bool runClientCB, bool runGameserverCB)
 {
-    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    std::unique_lock<std::recursive_mutex> lock(global_mutex);
     GP_TT_ALIVE();
     if (!background_keepalive.joinable()) background_keepalive = std::thread(background_thread, this);
 
@@ -1779,6 +1780,9 @@ void Steam_Client::RunCallbacks(bool runClientCB, bool runGameserverCB)
     PRINT_DEBUG("Steam_Client::RunCallbacks callbacks_client\n");
     callbacks_client->runCallBacks();
     last_cb_run = std::chrono::duration_cast<std::chrono::duration<unsigned long long>>(std::chrono::system_clock::now().time_since_epoch()).count();
+    lock.unlock();
+    // The functions the game registered with its networking options, called without the lock.
+    gp_net::config().run();
     PRINT_DEBUG("Steam_Client::RunCallbacks done\n");
 }
 
