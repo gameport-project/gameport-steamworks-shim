@@ -15,6 +15,7 @@
    License along with the Goldberg Emulator; if not, see
    <http://www.gnu.org/licenses/>.  */
 
+#include "gp_duo.h"
 #include "steam_client.h"
 #include "settings_parser.h"
 
@@ -521,6 +522,11 @@ ISteamUtils *Steam_Client::GetISteamUtils( HSteamPipe hSteamPipe, const char *pc
 // returns the ISteamMatchmaking interface
 ISteamMatchmaking *Steam_Client::GetISteamMatchmaking( HSteamUser hSteamUser, HSteamPipe hSteamPipe, const char *pchVersion )
 {
+    return (ISteamMatchmaking *)gp_shared_interface(hSteamPipe, pchVersion, gp_own_matchmaking(hSteamUser, hSteamPipe, pchVersion));
+}
+
+ISteamMatchmaking *Steam_Client::gp_own_matchmaking( HSteamUser hSteamUser, HSteamPipe hSteamPipe, const char *pchVersion )
+{
     PRINT_DEBUG("GetISteamMatchmaking %s\n", pchVersion);
     if (!steam_pipes.count(hSteamPipe) || !hSteamUser) return NULL;
 
@@ -572,6 +578,24 @@ ISteamMatchmakingServers *Steam_Client::GetISteamMatchmakingServers( HSteamUser 
 
 // returns the a generic interface
 void *Steam_Client::GetISteamGenericInterface( HSteamUser hSteamUser, HSteamPipe hSteamPipe, const char *pchVersion )
+{
+    return gp_shared_interface(hSteamPipe, pchVersion, gp_own_interface(hSteamUser, hSteamPipe, pchVersion));
+}
+
+// The lobbies and the network can be answered by Valve's own client (gp_duo.h), never for a game server.
+void *Steam_Client::gp_shared_interface( HSteamPipe hSteamPipe, const char *pchVersion, void *ours )
+{
+    if (!ours || !steam_pipes.count(hSteamPipe) || steam_pipes[hSteamPipe] == Steam_Pipe::SERVER) return ours;
+    return gp_duo::stand_in(pchVersion, ours, settings_client->get_local_steam_id().ConvertToUint64());
+}
+
+int Steam_Client::gp_first_client_pipe()
+{
+    for (auto &pipe : steam_pipes) if (pipe.second == Steam_Pipe::CLIENT) return pipe.first;
+    return 0;
+}
+
+void *Steam_Client::gp_own_interface( HSteamUser hSteamUser, HSteamPipe hSteamPipe, const char *pchVersion )
 {
     PRINT_DEBUG("GetISteamGenericInterface %s\n", pchVersion);
     if (!steam_pipes.count(hSteamPipe)) return NULL;

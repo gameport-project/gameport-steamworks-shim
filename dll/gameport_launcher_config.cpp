@@ -287,6 +287,13 @@ static bool provision_from_apk(const std::string &base, const std::string &packa
     return true;
 }
 
+uint64_t gameport_account()
+{
+    std::string id;
+    if (!read_first_line(gameport_base_dir() + "/" + kSavesDir + "/settings/user_steam_id.txt", id)) return 0;
+    return strtoull(id.c_str(), nullptr, 10);
+}
+
 __attribute__((constructor)) static void gameport_load_launcher_config()
 {
     char cmd[256] = {0};

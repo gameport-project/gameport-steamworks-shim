@@ -133,6 +133,10 @@ public:
 
     Steam_Overlay* steam_overlay;
 
+    void *gp_own_interface( HSteamUser hSteamUser, HSteamPipe hSteamPipe, const char *pchVersion );
+    ISteamMatchmaking *gp_own_matchmaking( HSteamUser hSteamUser, HSteamPipe hSteamPipe, const char *pchVersion );
+    void *gp_shared_interface( HSteamPipe hSteamPipe, const char *pchVersion, void *ours );
+    int gp_first_client_pipe();
     bool user_logged_in = false;
     bool server_init = false;
     std::thread background_keepalive;

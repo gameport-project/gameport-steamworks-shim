@@ -15,6 +15,7 @@
    License along with the Goldberg Emulator; if not, see
    <http://www.gnu.org/licenses/>.  */
 
+#include "gp_duo.h"
 #include "base.h"
 #include "local_storage.h"
 #include "../overlay_experimental/steam_overlay.h"
@@ -163,7 +164,7 @@ bool IsAPICallCompleted( SteamAPICall_t hSteamAPICall, bool *pbFailed )
     }
 
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    if (!callback_results->exists(hSteamAPICall)) return false;
+    if (!callback_results->exists(hSteamAPICall)) return !callback_results->known(hSteamAPICall) && gp_duo::call_completed(hSteamAPICall, pbFailed);
     if (pbFailed) *pbFailed = false;
     return true; //all api calls "complete" right away
 }
@@ -172,7 +173,7 @@ ESteamAPICallFailure GetAPICallFailureReason( SteamAPICall_t hSteamAPICall )
 {
     PRINT_DEBUG("GetAPICallFailureReason\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    return callback_results->known(hSteamAPICall) ? k_ESteamAPICallFailureNone : k_ESteamAPICallFailureInvalidHandle;
+    return callback_results->known(hSteamAPICall) ? k_ESteamAPICallFailureNone : (ESteamAPICallFailure)gp_duo::call_failure(hSteamAPICall);
 }
 
 bool GetAPICallResult( SteamAPICall_t hSteamAPICall, void *pCallback, int cubCallback, int iCallbackExpected, bool *pbFailed )
@@ -184,7 +185,7 @@ bool GetAPICallResult( SteamAPICall_t hSteamAPICall, void *pCallback, int cubCal
         PRINT_DEBUG("GetAPICallResult Succeeded\n");
         return true;
     } else {
-        return false;
+        return gp_duo::call_result(hSteamAPICall, pCallback, cubCallback, iCallbackExpected, pbFailed);
     }
 }
 

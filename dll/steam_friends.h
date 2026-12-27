@@ -18,6 +18,7 @@
 #ifndef __INCLUDED_STEAM_FRIENDS_H__
 #define __INCLUDED_STEAM_FRIENDS_H__
 
+#include "gp_duo.h"
 #include "base.h"
 #include "gp_known_people.h"
 #include "../overlay_experimental/steam_overlay.h"
@@ -126,7 +127,48 @@ struct Avatar_Numbers add_friend_avatars(CSteamID id)
     return avatar_numbers;
 }
 
+// Valve's own client (gp_duo.h) knows the other players of a lobby: what it says of someone this library does not know. Null for the player, for whom this library knows, and without the option.
+ISteamFriends *others(CSteamID id)
+{
+    ISteamFriends *theirs = gp_duo::friends();
+    return theirs && id != settings->get_local_steam_id() && !find_friend(id) ? theirs : nullptr;
+}
+
+// The pictures of the client, under numbers of this library.
+std::map<int, int> client_pictures;
+
+int own_picture(int theirs)
+{
+    if (theirs <= 0) return theirs; // none, or on its way
+    auto known = client_pictures.find(theirs);
+    if (known != client_pictures.end()) return known->second;
+    std::string pixels;
+    uint32 width = 0, height = 0;
+    if (!gp_duo::picture(theirs, pixels, width, height)) return 0;
+    return client_pictures[theirs] = settings->add_image(pixels, width, height);
+}
+
 public:
+// What the game said of the player before Valve's client was chosen is said to it once. After that each change goes to it as it comes.
+bool handed_over = false;
+
+void gp_hand_over()
+{
+    if (handed_over) return;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    ISteamFriends *theirs = gp_duo::friends();
+    if (!theirs || handed_over) return;
+    handed_over = true;
+    for (auto &one : us.rich_presence()) theirs->SetRichPresence(one.first.c_str(), one.second.c_str());
+    if (us.rich_presence_size()) gameport_trace("Steam online: %d values of the player's presence given to it", us.rich_presence_size());
+}
+
+void gp_picture_loaded(AvatarImageLoaded_t &loaded)
+{
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    loaded.m_iImage = own_picture(loaded.m_iImage);
+}
+
 static void steam_friends_callback(void *object, Common_Message *msg)
 {
     PRINT_DEBUG("Steam_Friends::steam_friends_callback\n");
@@ -233,6 +275,7 @@ int GetFriendCount( int iFriendFlags )
     PRINT_DEBUG("Steam_Friends::GetFriendCount %i\n", iFriendFlags);
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     int count = 0;
+    if (ISteamFriends *theirs = gp_duo::friends()) return theirs->GetFriendCount(iFriendFlags);
     if (ok_friend_flags(iFriendFlags)) count = friends.size();
     PRINT_DEBUG("count %i\n", count);
     return count;
@@ -253,6 +296,7 @@ CSteamID GetFriendByIndex( int iFriend, int iFriendFlags )
     PRINT_DEBUG("Steam_Friends::GetFriendByIndex\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     CSteamID id = k_steamIDNil;
+    if (ISteamFriends *theirs = gp_duo::friends()) return theirs->GetFriendByIndex(iFriend, iFriendFlags);
     if (ok_friend_flags(iFriendFlags)) if (iFriend < friends.size()) id = CSteamID((uint64)friends[iFriend].id());
     
     return id;
@@ -270,6 +314,7 @@ EFriendRelationship GetFriendRelationship( CSteamID steamIDFriend )
     PRINT_DEBUG("Steam_Friends::GetFriendRelationship %llu\n", steamIDFriend.ConvertToUint64());
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     if (steamIDFriend == settings->get_local_steam_id()) return k_EFriendRelationshipNone; //Real steam behavior
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->GetFriendRelationship(steamIDFriend);
     if (find_friend(steamIDFriend)) return k_EFriendRelationshipFriend;
 
     return k_EFriendRelationshipNone;
@@ -283,6 +328,7 @@ EPersonaState GetFriendPersonaState( CSteamID steamIDFriend )
     PRINT_DEBUG("Steam_Friends::GetFriendPersonaState %llu\n", steamIDFriend.ConvertToUint64());
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     EPersonaState state = k_EPersonaStateOffline;
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->GetFriendPersonaState(steamIDFriend);
     if (steamIDFriend == settings->get_local_steam_id() || find_friend(steamIDFriend)) {
         state = k_EPersonaStateOnline;
     }
@@ -307,6 +353,7 @@ const char *GetFriendPersonaName( CSteamID steamIDFriend )
         Friend *f = find_friend(steamIDFriend);
         if (f) name = f->name().c_str();
         else if (const char *known = gp_people::names().find(steamIDFriend.ConvertToUint64())) name = known;
+        else if (ISteamFriends *theirs = gp_duo::friends()) name = theirs->GetFriendPersonaName(steamIDFriend);
     }
 
     return name;
@@ -319,6 +366,7 @@ bool GetFriendGamePlayed( CSteamID steamIDFriend, STEAM_OUT_STRUCT() FriendGameI
     PRINT_DEBUG("Steam_Friends::GetFriendGamePlayed %llu\n", steamIDFriend.ConvertToUint64());
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     bool ret = false;
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->GetFriendGamePlayed(steamIDFriend, pFriendGameInfo);
 
     if (steamIDFriend == settings->get_local_steam_id()) {
         if (pFriendGameInfo) {
@@ -436,6 +484,7 @@ bool HasFriend( CSteamID steamIDFriend, int iFriendFlags )
     PRINT_DEBUG("Steam_Friends::HasFriend\n");
     bool ret = false;
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->HasFriend(steamIDFriend, iFriendFlags);
     if (ok_friend_flags(iFriendFlags)) if (find_friend(steamIDFriend)) ret = true;
     
     return ret;
@@ -497,6 +546,7 @@ SteamAPICall_t DownloadClanActivityCounts( STEAM_ARRAY_COUNT(cClansToRequest) CS
 int GetFriendCountFromSource( CSteamID steamIDSource )
 {
     PRINT_DEBUG("Steam_Friends::GetFriendCountFromSource %llu\n", steamIDSource.ConvertToUint64());
+    if (ISteamFriends *theirs = steamIDSource.IsLobby() ? gp_duo::friends() : nullptr) return theirs->GetFriendCountFromSource(steamIDSource);
     //TODO
     return 0;
 }
@@ -504,6 +554,7 @@ int GetFriendCountFromSource( CSteamID steamIDSource )
 CSteamID GetFriendFromSourceByIndex( CSteamID steamIDSource, int iFriend )
 {
     PRINT_DEBUG("Steam_Friends::GetFriendFromSourceByIndex\n");
+    if (ISteamFriends *theirs = steamIDSource.IsLobby() ? gp_duo::friends() : nullptr) return theirs->GetFriendFromSourceByIndex(steamIDSource, iFriend);
     return k_steamIDNil;
 }
 
@@ -513,6 +564,7 @@ bool IsUserInSource( CSteamID steamIDUser, CSteamID steamIDSource )
 {
     PRINT_DEBUG("Steam_Friends::IsUserInSource %llu %llu\n", steamIDUser.ConvertToUint64(), steamIDSource.ConvertToUint64());
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = steamIDSource.IsLobby() ? gp_duo::friends() : nullptr) return theirs->IsUserInSource(steamIDUser, steamIDSource);
     if (steamIDUser == settings->get_local_steam_id()) {
         if (settings->get_lobby() == steamIDSource) {
             return true;
@@ -602,6 +654,8 @@ void SetPlayedWith( CSteamID steamIDUserPlayedWith )
 void ActivateGameOverlayInviteDialog( CSteamID steamIDLobby )
 {
     PRINT_DEBUG("Steam_Friends::ActivateGameOverlayInviteDialog\n");
+    // Stays here with Valve's client too: the window belongs to Steam's overlay, a program of its own that Android does not have, so the client has nothing to open either. A game that shows
+    // its own list of friends invites with InviteUserToLobby, which goes to the client.
     overlay->OpenOverlayInvite(steamIDLobby);
 }
 
@@ -611,6 +665,7 @@ int GetSmallFriendAvatar( CSteamID steamIDFriend )
     PRINT_DEBUG("Steam_Friends::GetSmallFriendAvatar\n");
     //IMPORTANT NOTE: don't change friend avatar numbers for the same friend or else some games endlessly allocate stuff.
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = others(steamIDFriend)) return own_picture(theirs->GetSmallFriendAvatar(steamIDFriend));
     struct Avatar_Numbers numbers = add_friend_avatars(steamIDFriend);
     return numbers.smallest;
 }
@@ -621,6 +676,7 @@ int GetMediumFriendAvatar( CSteamID steamIDFriend )
 {
     PRINT_DEBUG("Steam_Friends::GetMediumFriendAvatar\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = others(steamIDFriend)) return own_picture(theirs->GetMediumFriendAvatar(steamIDFriend));
     struct Avatar_Numbers numbers = add_friend_avatars(steamIDFriend);
     return numbers.medium;
 }
@@ -632,6 +688,7 @@ int GetLargeFriendAvatar( CSteamID steamIDFriend )
 {
     PRINT_DEBUG("Steam_Friends::GetLargeFriendAvatar\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = others(steamIDFriend)) return own_picture(theirs->GetLargeFriendAvatar(steamIDFriend));
     struct Avatar_Numbers numbers = add_friend_avatars(steamIDFriend);
     return numbers.large;
 }
@@ -665,6 +722,7 @@ bool RequestUserInformation( CSteamID steamIDUser, bool bRequireNameOnly )
 {
     PRINT_DEBUG("Steam_Friends::RequestUserInformation\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = others(steamIDUser)) return theirs->RequestUserInformation(steamIDUser, bRequireNameOnly);
     //persona_change(steamIDUser, k_EPersonaChangeName);
     //We already know everything
     return false;
@@ -742,6 +800,7 @@ bool SetRichPresence( const char *pchKey, const char *pchValue )
     PRINT_DEBUG("Steam_Friends::SetRichPresence %s %s\n", pchKey ? pchKey : "NULL", pchValue ? pchValue : "NULL");
     if (!pchKey) return false;
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = gp_duo::friends()) theirs->SetRichPresence(pchKey, pchValue);
     if (pchValue && pchValue[0]) {
         auto prev_value = (*us.mutable_rich_presence()).find(pchKey);
         if (prev_value == (*us.mutable_rich_presence()).end() || prev_value->second != pchValue) {
@@ -763,6 +822,7 @@ void ClearRichPresence()
 {
     PRINT_DEBUG("Steam_Friends::ClearRichPresence\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = gp_duo::friends()) theirs->ClearRichPresence();
     us.mutable_rich_presence()->clear();
     resend_friend_data();
     
@@ -773,6 +833,7 @@ const char *GetFriendRichPresence( CSteamID steamIDFriend, const char *pchKey )
     PRINT_DEBUG("Steam_Friends::GetFriendRichPresence %llu %s\n", steamIDFriend.ConvertToUint64(), pchKey);
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     const char *value = "";
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->GetFriendRichPresence(steamIDFriend, pchKey);
 
     Friend *f = NULL;
     if (settings->get_local_steam_id() == steamIDFriend) {
@@ -794,6 +855,7 @@ int GetFriendRichPresenceKeyCount( CSteamID steamIDFriend )
     PRINT_DEBUG("Steam_Friends::GetFriendRichPresenceKeyCount\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     int num = 0;
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->GetFriendRichPresenceKeyCount(steamIDFriend);
 
     Friend *f = NULL;
     if (settings->get_local_steam_id() == steamIDFriend) {
@@ -812,6 +874,7 @@ const char *GetFriendRichPresenceKeyByIndex( CSteamID steamIDFriend, int iKey )
     PRINT_DEBUG("Steam_Friends::GetFriendRichPresenceKeyByIndex\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     const char *key = "";
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->GetFriendRichPresenceKeyByIndex(steamIDFriend, iKey);
 
     Friend *f = NULL;
     if (settings->get_local_steam_id() == steamIDFriend) {
@@ -835,6 +898,7 @@ void RequestFriendRichPresence( CSteamID steamIDFriend )
 {
     PRINT_DEBUG("Steam_Friends::RequestFriendRichPresence\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->RequestFriendRichPresence(steamIDFriend);
     Friend *f = find_friend(steamIDFriend);
     if (f) rich_presence_updated(steamIDFriend, settings->get_local_game_id().AppID());
     
@@ -849,6 +913,7 @@ bool InviteUserToGame( CSteamID steamIDFriend, const char *pchConnectString )
 {
     PRINT_DEBUG("Steam_Friends::InviteUserToGame\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (ISteamFriends *theirs = others(steamIDFriend)) return theirs->InviteUserToGame(steamIDFriend, pchConnectString);
     Friend *f = find_friend(steamIDFriend);
     if (!f) return false;
 

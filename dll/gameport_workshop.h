@@ -41,3 +41,6 @@ bool gameport_dlc_installed(uint32_t appId);
 
 // Whether the account has an app (an extra content, in practice), from owned_apps.txt: [known] is false when GamePort gave no such list (then the older answer stands).
 bool gameport_owns_app(uint32_t appId, bool &known);
+
+// The account the game was made for, as GamePort wrote it, or 0.
+uint64_t gameport_account();
