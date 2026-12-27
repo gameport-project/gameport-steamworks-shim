@@ -902,7 +902,7 @@ void Legacy_TriggerHapticPulse( InputHandle_t inputHandle, ESteamControllerPad e
 void TriggerHapticPulse( uint32 unControllerIndex, ESteamControllerPad eTargetPad, unsigned short usDurationMicroSec )
 {
     PRINT_DEBUG("Steam_Controller::TriggerHapticPulse old\n");
-    TriggerHapticPulse(unControllerIndex, eTargetPad, usDurationMicroSec );
+    TriggerHapticPulse((ControllerHandle_t)unControllerIndex, eTargetPad, usDurationMicroSec ); // without the cast it calls itself for ever
 }
 
 // Trigger a pulse with a duty cycle of usDurationMicroSec / usOffMicroSec, unRepeat times.

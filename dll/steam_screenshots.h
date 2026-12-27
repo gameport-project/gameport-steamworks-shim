@@ -32,6 +32,7 @@ class Steam_Screenshots : public ISteamScreenshots
 	class SteamCallBacks* callbacks;
 
 	ScreenshotHandle create_screenshot_handle();
+    void announce(ScreenshotHandle handle);
 
 public:
 	Steam_Screenshots(class Local_Storage* local_storage, class SteamCallBacks* callbacks);

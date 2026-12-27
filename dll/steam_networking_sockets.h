@@ -80,6 +80,7 @@ public ISteamNetworkingSockets004,
 public ISteamNetworkingSockets006,
 public ISteamNetworkingSockets008,
 public ISteamNetworkingSockets009,
+public ISteamNetworkingSockets011,
 public ISteamNetworkingSockets013,
 public ISteamNetworkingSockets
 {
@@ -93,6 +94,7 @@ public ISteamNetworkingSockets
     std::chrono::steady_clock::time_point created;
 
     static const int SNS_DISABLED_PORT = -1;
+    bool auth_told = false;
 
 public:
 static void steam_callback(void *object, Common_Message *msg)
@@ -865,8 +867,7 @@ void SendMessages( int nMessages, SteamNetworkingMessage_t *const *pMessages, in
             }
         }
 
-        pMessages[i]->m_pfnFreeData(pMessages[i]);
-        pMessages[i]->Release();
+        pMessages[i]->Release(); // frees the data too: a game's own m_pfnFreeData must run once
     }
 }
 
@@ -884,8 +885,7 @@ void SendMessages( int nMessages, SteamNetworkingMessage_t **pMessages, int64 *p
         }
 
         if (result != k_EResultOK && !bDeleteFailedMessages) continue;
-        pMessages[i]->m_pfnFreeData(pMessages[i]);
-        pMessages[i]->Release();
+        pMessages[i]->Release(); // frees the data too: a game's own m_pfnFreeData must run once
     }
 }
 
@@ -1232,7 +1232,7 @@ bool CreateSocketPair( HSteamNetConnection *pOutConnection1, HSteamNetConnection
 bool CreateSocketPair( HSteamNetConnection *pOutConnection1, HSteamNetConnection *pOutConnection2, bool bUseNetworkLoopback, const SteamNetworkingIdentity *pIdentity1, const SteamNetworkingIdentity *pIdentity2 )
 {
     PRINT_DEBUG("Steam_Networking_Sockets::CreateSocketPair %u %p %p\n", bUseNetworkLoopback, pIdentity1, pIdentity2);
-    if (!pOutConnection1 || !pOutConnection1) return false;
+    if (!pOutConnection1 || !pOutConnection2) return false;
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
 
     SteamNetworkingIdentity remote_identity;
@@ -1363,7 +1363,22 @@ bool GetIdentity( SteamNetworkingIdentity *pIdentity )
 ESteamNetworkingAvailability InitAuthentication()
 {
     PRINT_DEBUG("Steam_Networking_Sockets::InitAuthentication\n");
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (!auth_told) {
+        auth_told = true;
+        SteamNetAuthenticationStatus_t data = {};
+        GetAuthenticationStatus(&data);
+        callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
+        gp_net::config().tell(k_ESteamNetworkingConfig_Callback_AuthStatusChanged, 0, 0, &data, sizeof(data));
+    }
     return k_ESteamNetworkingAvailability_Current;
+}
+
+// GamePort: Steam was shut down. A game that starts it again in the same process is told its status again.
+void forget_authentication()
+{
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    auth_told = false;
 }
 
 /// Query our readiness to participate in authenticated communications.  A
@@ -1376,6 +1391,10 @@ ESteamNetworkingAvailability InitAuthentication()
 ESteamNetworkingAvailability GetAuthenticationStatus( SteamNetAuthenticationStatus_t *pDetails )
 {
     PRINT_DEBUG("Steam_Networking_Sockets::GetAuthenticationStatus\n");
+    if (pDetails) {
+        pDetails->m_eAvail = k_ESteamNetworkingAvailability_Current;
+        strcpy(pDetails->m_debugMsg, "OK");
+    }
     return k_ESteamNetworkingAvailability_Current;
 }
 
@@ -1449,9 +1468,9 @@ bool SetConnectionPollGroup( HSteamNetConnection hConn, HSteamNetPollGroup hPoll
 
     HSteamNetPollGroup old_poll_group = connect_socket->second.poll_group;
     if (old_poll_group != k_HSteamNetPollGroup_Invalid) {
-        auto group = s->poll_groups.find(hPollGroup);
-        if (group != s->poll_groups.end()) {
-            group->second.remove(hConn);
+        auto old_group = s->poll_groups.find(old_poll_group);
+        if (old_group != s->poll_groups.end()) {
+            old_group->second.remove(hConn);
         }
     }
 

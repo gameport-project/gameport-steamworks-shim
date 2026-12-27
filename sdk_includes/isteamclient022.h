@@ -102,13 +102,11 @@ public:
 	// Music Player
 	virtual ISteamMusic *GetISteamMusic( HSteamUser hSteamuser, HSteamPipe hSteamPipe, const char *pchVersion ) = 0;
 
+	// Steam Music Remote: the last version that has it (see CAdapterSteamClient022 in Valve's client)
+	virtual ISteamMusicRemote *GetISteamMusicRemote(HSteamUser hSteamuser, HSteamPipe hSteamPipe, const char *pchVersion) = 0;
+
 	// html page display
 	virtual ISteamHTMLSurface *GetISteamHTMLSurface(HSteamUser hSteamuser, HSteamPipe hSteamPipe, const char *pchVersion) = 0;
-
-	// One more method than SteamClient023 sits between the HTTP interface and Set_SteamAPI_CCheckCallbackRegisteredInProcess in this version,
-	// which is what puts the latter at slot 31 (it is at 30 in 023). Which method it is was not worked out: the games that ask for this
-	// version (Metro Awakening) do not call it. It only keeps the slots after it where the game expects them.
-	virtual void *Reserved022() = 0;
 
 	// Helper functions for internal Steam usage
 	 virtual void DEPRECATED_Set_SteamAPI_CPostAPIResultInProcess( void (*)() ) = 0; 

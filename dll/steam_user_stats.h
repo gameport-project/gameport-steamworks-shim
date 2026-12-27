@@ -952,11 +952,9 @@ bool GetUserStat( CSteamID steamIDUser, const char *pchName, int32 *pData )
 
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
 
-    if (steamIDUser == settings->get_local_steam_id()) {
-        GetStat(pchName, pData);
-    } else {
-        *pData = 0;
-    }
+    if (!pData) return false;
+    if (steamIDUser == settings->get_local_steam_id()) return GetStat(pchName, pData);
+    *pData = 0;
 
     return true;
 }
@@ -968,11 +966,9 @@ bool GetUserStat( CSteamID steamIDUser, const char *pchName, float *pData )
 
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
 
-    if (steamIDUser == settings->get_local_steam_id()) {
-        GetStat(pchName, pData);
-    } else {
-        *pData = 0;
-    }
+    if (!pData) return false;
+    if (steamIDUser == settings->get_local_steam_id()) return GetStat(pchName, pData);
+    *pData = 0;
 
     return true;
 }

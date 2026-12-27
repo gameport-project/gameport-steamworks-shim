@@ -665,6 +665,7 @@ bool GetItemDefinitionIDs(
     for (auto i = defined_items.begin(); i != defined_items.end(); ++i)
         *pItemDefIDs++ = std::stoi(i.key());
 
+    *punItemDefIDsArraySize = defined_items.size();
     return true;
 }
 

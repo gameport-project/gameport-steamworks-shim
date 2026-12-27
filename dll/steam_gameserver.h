@@ -43,6 +43,7 @@ public ISteamGameServer
     class Settings *settings;
     class Networking *network;
     class SteamCallBacks *callbacks;
+    class SteamCallResults *callback_results;
 
     CSteamID steam_id;
 
@@ -60,7 +61,7 @@ public ISteamGameServer
     std::vector<struct Gameserver_Outgoing_Packet> outgoing_packets;
 public:
 
-    Steam_GameServer(class Settings *settings, class Networking *network, class SteamCallBacks *callbacks);
+    Steam_GameServer(class Settings *settings, class Networking *network, class SteamCallResults *callback_results, class SteamCallBacks *callbacks);
     ~Steam_GameServer();
 //
 // Basic server data.  These properties, if set, must be set before before calling LogOn.  They

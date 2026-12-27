@@ -93,7 +93,11 @@ STEAM_CALL_RESULT( JoinPartyCallback_t )
 SteamAPICall_t JoinParty( PartyBeaconID_t ulBeaconID )
 {
     PRINT_DEBUG("Steam_Parties::JoinParty\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    JoinPartyCallback_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_ulBeaconID = ulBeaconID;
+    return answer_call(callback_results, data);
 }
 
 
@@ -104,6 +108,7 @@ SteamAPICall_t JoinParty( PartyBeaconID_t ulBeaconID )
 bool GetNumAvailableBeaconLocations( uint32 *puNumLocations )
 {
     PRINT_DEBUG("Steam_Parties::GetNumAvailableBeaconLocations\n");
+    if (puNumLocations) *puNumLocations = 0;
     return false;
 }
 
@@ -122,7 +127,11 @@ STEAM_CALL_RESULT( CreateBeaconCallback_t )
 SteamAPICall_t CreateBeacon( uint32 unOpenSlots, SteamPartyBeaconLocation_t *pBeaconLocation, const char *pchConnectString, const char *pchMetadata )
 {
     PRINT_DEBUG("Steam_Parties::CreateBeacon\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    CreateBeaconCallback_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_ulBeaconID = k_ulPartyBeaconIdInvalid;
+    return answer_call(callback_results, data);
 }
 
 
@@ -150,7 +159,10 @@ STEAM_CALL_RESULT( ChangeNumOpenSlotsCallback_t )
 SteamAPICall_t ChangeNumOpenSlots( PartyBeaconID_t ulBeacon, uint32 unOpenSlots )
 {
     PRINT_DEBUG("Steam_Parties::ChangeNumOpenSlots\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    ChangeNumOpenSlotsCallback_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 

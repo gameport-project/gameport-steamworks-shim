@@ -28,6 +28,7 @@ public ISteamHTMLSurface
     class Networking *network;
     class SteamCallResults *callback_results;
     class SteamCallBacks *callbacks;
+    std::list<std::string> pages;
 
 public:
 Steam_HTMLsurface(class Settings *settings, class Networking *network, class SteamCallResults *callback_results, class SteamCallBacks *callbacks)
@@ -87,10 +88,12 @@ void RemoveBrowser( HHTMLBrowser unBrowserHandle )
 // Navigate to this URL, results in a HTML_StartRequest_t as the request commences 
 void LoadURL( HHTMLBrowser unBrowserHandle, const char *pchURL, const char *pchPostData )
 {
-    PRINT_DEBUG("Steam_HTMLsurface::LoadURL %s %s\n", pchURL, pchPostData);
+    PRINT_DEBUG("Steam_HTMLsurface::LoadURL %s %s\n", gp_text::or_empty(pchURL), gp_text::or_empty(pchPostData));
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    static char url[256];
-    strncpy(url, pchURL, sizeof(url));
+    // The game reads the address through the pointer of the callbacks below, later: each page keeps its own.
+    pages.push_back(gp_text::or_empty(pchURL));
+    if (pages.size() > 64) pages.pop_front();
+    const char *url = pages.back().c_str();
     static char target[] = "_self";
     static char title[] = "title";
 

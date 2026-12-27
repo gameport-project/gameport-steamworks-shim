@@ -99,7 +99,7 @@ Steam_Client::Steam_Client()
     steam_matchmaking = new Steam_Matchmaking(settings_client, network, callback_results_client, callbacks_client, run_every_runcb);
     steam_matchmaking_servers = new Steam_Matchmaking_Servers(settings_client, network);
     steam_user_stats = new Steam_User_Stats(settings_client, local_storage, callback_results_client, callbacks_client, steam_overlay, run_every_runcb);
-    steam_apps = new Steam_Apps(settings_client, callback_results_client);
+    steam_apps = new Steam_Apps(settings_client, callback_results_client, callbacks_client);
     steam_networking = new Steam_Networking(settings_client, network, callbacks_client, run_every_runcb);
     steam_remote_storage = new Steam_Remote_Storage(settings_client, local_storage, callback_results_client);
     steam_screenshots = new Steam_Screenshots(local_storage, callbacks_client);
@@ -111,7 +111,7 @@ Steam_Client::Steam_Client()
     steam_musicremote = new Steam_MusicRemote();
     steam_HTMLsurface = new Steam_HTMLsurface(settings_client, network, callback_results_client, callbacks_client);
     steam_inventory = new Steam_Inventory(settings_client, callback_results_client, callbacks_client, run_every_runcb, local_storage);
-    steam_video = new Steam_Video();
+    steam_video = new Steam_Video(callbacks_client);
     steam_parental = new Steam_Parental();
     steam_networking_sockets = new Steam_Networking_Sockets(settings_client, network, callback_results_client, callbacks_client, run_every_runcb, NULL);
     steam_networking_sockets_serialized = new Steam_Networking_Sockets_Serialized(settings_client, network, callback_results_client, callbacks_client, run_every_runcb);
@@ -125,14 +125,14 @@ Steam_Client::Steam_Client()
     steam_tv = new Steam_TV(settings_client, network, callback_results_client, callbacks_client, run_every_runcb);
 
     PRINT_DEBUG("client init gameserver\n");
-    steam_gameserver = new Steam_GameServer(settings_server, network, callbacks_server);
+    steam_gameserver = new Steam_GameServer(settings_server, network, callback_results_server, callbacks_server);
     steam_gameserver_utils = new Steam_Utils(settings_server, callback_results_server, steam_overlay);
     steam_gameserverstats = new Steam_GameServerStats(settings_server, network, callback_results_server, callbacks_server);
     steam_gameserver_networking = new Steam_Networking(settings_server, network, callbacks_server, run_every_runcb);
     steam_gameserver_http = new Steam_HTTP(settings_server, network, callback_results_server, callbacks_server, run_every_runcb);
     steam_gameserver_inventory = new Steam_Inventory(settings_server, callback_results_server, callbacks_server, run_every_runcb, local_storage);
     steam_gameserver_ugc = new Steam_UGC(settings_server, callback_results_server, callbacks_server);
-    steam_gameserver_apps = new Steam_Apps(settings_server, callback_results_server);
+    steam_gameserver_apps = new Steam_Apps(settings_server, callback_results_server, callbacks_server);
     steam_gameserver_networking_sockets = new Steam_Networking_Sockets(settings_server, network, callback_results_server, callbacks_server, run_every_runcb, steam_networking_sockets->get_shared_between_client_server());
     steam_gameserver_networking_sockets_serialized = new Steam_Networking_Sockets_Serialized(settings_server, network, callback_results_server, callbacks_server, run_every_runcb);
     steam_gameserver_networking_messages = new Steam_Networking_Messages(settings_server, network, callback_results_server, callbacks_server, run_every_runcb);
@@ -626,10 +626,12 @@ void *Steam_Client::GetISteamGenericInterface( HSteamUser hSteamUser, HSteamPipe
             return (void *)(ISteamNetworkingSockets008 *) steam_networking_sockets_temp;
         } else if (strcmp(pchVersion, "SteamNetworkingSockets009") == 0) {
             return (void *)(ISteamNetworkingSockets009 *) steam_networking_sockets_temp;
+        } else if (strcmp(pchVersion, "SteamNetworkingSockets010") == 0 || strcmp(pchVersion, "SteamNetworkingSockets011") == 0) {
+            return (void *)(ISteamNetworkingSockets011 *) steam_networking_sockets_temp;
         } else if (strcmp(pchVersion, "SteamNetworkingSockets013") == 0) {
             return (void *)(ISteamNetworkingSockets013 *) steam_networking_sockets_temp;
         } else {
-            if (strcmp(pchVersion, STEAMNETWORKINGSOCKETS_INTERFACE_VERSION) != 0 && strcmp(pchVersion, "SteamNetworkingSockets010") != 0 && strcmp(pchVersion, "SteamNetworkingSockets011") != 0) {
+            if (strcmp(pchVersion, STEAMNETWORKINGSOCKETS_INTERFACE_VERSION) != 0) {
                 PRINT_DEBUG("UNKNOWN INTERFACE VERSION %s: served as %s\n", pchVersion, STEAMNETWORKINGSOCKETS_INTERFACE_VERSION);
             }
             return (void *)(ISteamNetworkingSockets *) steam_networking_sockets_temp;
@@ -959,6 +961,8 @@ bool Steam_Client::BShutdownIfAllPipesClosed()
         gp_voice::shutdown();
 #endif
         gp_net::config().clear();
+        steam_networking_sockets->forget_authentication();
+        steam_gameserver_networking_sockets->forget_authentication();
 
         PRINT_DEBUG("all pipes closed\n");
         return true;
@@ -1075,8 +1079,7 @@ ISteamUGC *Steam_Client::GetISteamUGC( HSteamUser hSteamUser, HSteamPipe hSteamP
     } else if (strcmp(pchVersion, "STEAMUGC_INTERFACE_VERSION010") == 0) {
         return (ISteamUGC *)(void *)(ISteamUGC010 *)steam_ugc_temp;
     } else if (strcmp(pchVersion, "STEAMUGC_INTERFACE_VERSION011") == 0) {
-        //TODO ?
-        return (ISteamUGC *)(void *)(ISteamUGC012 *)steam_ugc_temp;
+        return (ISteamUGC *)(void *)(ISteamUGC011 *)steam_ugc_temp;
     } else if (strcmp(pchVersion, "STEAMUGC_INTERFACE_VERSION012") == 0) {
         return (ISteamUGC *)(void *)(ISteamUGC012 *)steam_ugc_temp;
     } else if (strcmp(pchVersion, "STEAMUGC_INTERFACE_VERSION013") == 0) {
@@ -1087,8 +1090,6 @@ ISteamUGC *Steam_Client::GetISteamUGC( HSteamUser hSteamUser, HSteamPipe hSteamP
         return (ISteamUGC *)(void *)(ISteamUGC015 *)steam_ugc_temp;
     } else if (strcmp(pchVersion, "STEAMUGC_INTERFACE_VERSION016") == 0) {
         return (ISteamUGC *)(void *)(ISteamUGC016 *)steam_ugc_temp;
-    } else if (strcmp(pchVersion, "STEAMUGC_INTERFACE_VERSION011") == 0) {
-        return (ISteamUGC *)(void *)(ISteamUGC011 *)steam_ugc_temp;
     } else if (strcmp(pchVersion, "STEAMUGC_INTERFACE_VERSION018") == 0) {
         return (ISteamUGC *)(void *)(ISteamUGC018 *)steam_ugc_temp;
     } else if (strcmp(pchVersion, "STEAMUGC_INTERFACE_VERSION019") == 0) {
@@ -1789,10 +1790,4 @@ void Steam_Client::RunCallbacks(bool runClientCB, bool runGameserverCB)
 void Steam_Client::DestroyAllInterfaces()
 {
     PRINT_DEBUG("Steam_Client::DestroyAllInterfaces\n");
-}
-
-void *Steam_Client::Reserved022()
-{
-    PRINT_DEBUG("Steam_Client::Reserved022\n");
-    return NULL;
 }

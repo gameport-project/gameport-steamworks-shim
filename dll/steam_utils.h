@@ -171,7 +171,8 @@ bool IsAPICallCompleted( SteamAPICall_t hSteamAPICall, bool *pbFailed )
 ESteamAPICallFailure GetAPICallFailureReason( SteamAPICall_t hSteamAPICall )
 {
     PRINT_DEBUG("GetAPICallFailureReason\n");
-    return k_ESteamAPICallFailureNone;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    return callback_results->known(hSteamAPICall) ? k_ESteamAPICallFailureNone : k_ESteamAPICallFailureInvalidHandle;
 }
 
 bool GetAPICallResult( SteamAPICall_t hSteamAPICall, void *pCallback, int cubCallback, int iCallbackExpected, bool *pbFailed )
@@ -394,16 +395,8 @@ int FilterText( char* pchOutFilteredText, uint32 nByteSizeOutFilteredText, const
 int FilterText( ETextFilteringContext eContext, CSteamID sourceSteamID, const char *pchInputMessage, char *pchOutFilteredText, uint32 nByteSizeOutFilteredText )
 {
     PRINT_DEBUG("FilterText\n");
-    if (!nByteSizeOutFilteredText) return 0;
-    unsigned len = strlen(pchInputMessage);
-    if (!len) return 0;
-    len += 1;
-    if (len > nByteSizeOutFilteredText) len = nByteSizeOutFilteredText;
-    len -= 1;
-
-    memcpy(pchOutFilteredText, pchInputMessage, len);
-    pchOutFilteredText[len] = 0;
-    return len;
+    gp_text::copy(pchOutFilteredText, nByteSizeOutFilteredText, pchInputMessage);
+    return 0; // the number of characters that were filtered out, not the length of the text
 }
 
 

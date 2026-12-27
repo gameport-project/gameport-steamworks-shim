@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "steam_apps.h"
+#include "gp_text.h"
 #include <stdlib.h>
 #include "../sha/sha1.hpp"
 #include "gameport_workshop.h"
@@ -25,10 +26,11 @@
 #define PRINT_DEBUG(fmt, ...) gp_debug("Steam_Apps::" fmt, ##__VA_ARGS__)
 #endif
 
-Steam_Apps::Steam_Apps(Settings *settings, class SteamCallResults *callback_results)
+Steam_Apps::Steam_Apps(Settings *settings, class SteamCallResults *callback_results, class SteamCallBacks *callbacks)
 {
     this->settings = settings;
     this->callback_results = callback_results;
+    this->callbacks = callbacks;
 }
 
 // returns 0 if the key does not exist
@@ -181,6 +183,11 @@ void Steam_Apps::UninstallDLC( AppId_t nAppID )
 void Steam_Apps::RequestAppProofOfPurchaseKey( AppId_t nAppID )
 {
     PRINT_DEBUG("RequestAppProofOfPurchaseKey\n");
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    AppProofOfPurchaseKeyResponse_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_nAppID = nAppID;
+    callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
 }
 
 // returns current beta branch name, 'public' is the default branch
@@ -189,7 +196,7 @@ bool Steam_Apps::GetCurrentBetaName( char *pchName, int cchNameBufferSize )
     PRINT_DEBUG("GetCurrentBetaName %i\n", cchNameBufferSize);
     if (!pchName) return false;
 
-    if (sizeof("public") > cchNameBufferSize) {
+    if (cchNameBufferSize < (int)sizeof("public")) {
         return false;
     }
 
@@ -314,10 +321,10 @@ void Steam_Apps::RequestAllProofOfPurchaseKeys()
 STEAM_CALL_RESULT( FileDetailsResult_t )
 SteamAPICall_t Steam_Apps::GetFileDetails( const char* pszFileName )
 {
-    PRINT_DEBUG("GetFileDetails %s\n", pszFileName);
+    PRINT_DEBUG("GetFileDetails %s\n", gp_text::or_empty(pszFileName));
     FileDetailsResult_t data = {};
     //TODO? this function should only return found if file is actually part of the steam depots
-    if (file_exists_(pszFileName)) {
+    if (pszFileName && file_exists_(pszFileName)) {
         data.m_eResult = k_EResultOK; //
         std::ifstream stream(utf8_decode(pszFileName), std::ios::binary);
         SHA1 checksum;
@@ -344,6 +351,7 @@ SteamAPICall_t Steam_Apps::GetFileDetails( const char* pszFileName )
 int Steam_Apps::GetLaunchCommandLine( char *pszCommandLine, int cubCommandLine )
 {
     PRINT_DEBUG("GetLaunchCommandLine\n");
+    if (pszCommandLine && cubCommandLine > 0) pszCommandLine[0] = 0; // no command line, and not what was in the buffer
     return 0;
 }
 

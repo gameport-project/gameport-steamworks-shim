@@ -113,6 +113,7 @@ EGCResults RetrieveMessage( uint32 *punMsgType, void *pubDest, uint32 cubDest, u
     PRINT_DEBUG("Steam_Game_Coordinator::RetrieveMessage\n");
     if (outgoing_messages.size()) {
         if (outgoing_messages.front().size() > cubDest) {
+            if (pcubMsgSize) *pcubMsgSize = outgoing_messages.front().size();
             return k_EGCResultBufferTooSmall;
         }
 

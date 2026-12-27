@@ -199,6 +199,11 @@ void ConvertPingLocationToString( const SteamNetworkPingLocation_t &location, ch
 bool ParsePingLocationString( const char *pszString, SteamNetworkPingLocation_t &result )
 {
     PRINT_DEBUG("Steam_Networking_Utils::ParsePingLocationString\n");
+    if (!pszString || !pszString[0]) return false;
+    // The same place as GetLocalPingLocation, the only one that ConvertPingLocationToString writes.
+    memset(result.m_data, 0, sizeof(result.m_data));
+    result.m_data[2] = 123;
+    result.m_data[8] = 67;
     return true;
 }
 
@@ -540,7 +545,12 @@ bool SteamNetworkingIPAddr_ParseString( SteamNetworkingIPAddr *pAddr, const char
                 ++sep_count;
             }
         }
-        if (sep_count == 8)
+        int bracket_port = 0;
+        const bool bracketed = gp_text::bracketed_address(str, ip, bracket_port);
+        if (bracketed)
+        {
+        }
+        else if (sep_count == 8)
         {
             ip = std::move(std::string(str.begin(), str.begin() + sep_pos));
         }
@@ -553,11 +563,10 @@ bool SteamNetworkingIPAddr_ParseString( SteamNetworkingIPAddr *pAddr, const char
         {
             sockaddr_in6* maddr = (sockaddr_in6*)info->ai_addr;
 
-            size_t pos = str.find(']');
             std::string str_port("0");
-            if (pos != std::string::npos)
+            if (bracketed)
             {
-                str_port = std::move(std::string(str.begin() + pos + 2, str.end()));
+                str_port = std::to_string(bracket_port);
             }
             else if (sep_count == 8)
             {

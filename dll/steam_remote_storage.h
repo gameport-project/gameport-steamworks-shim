@@ -221,6 +221,7 @@ UGCFileWriteStreamHandle_t FileWriteStreamOpen( const char *pchFile )
 {
     PRINT_DEBUG("Steam_Remote_Storage::FileWriteStreamOpen\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (!pchFile) return k_UGCFileStreamHandleInvalid;
     static UGCFileWriteStreamHandle_t handle;
     ++handle;
     struct Stream_Write stream_write;
@@ -238,6 +239,7 @@ bool FileWriteStreamWriteChunk( UGCFileWriteStreamHandle_t writeHandle, const vo
     if (stream_writes.end() == request)
         return false;
 
+    if (cubData < 0 || (!pvData && cubData)) return false;
     std::copy((char *)pvData, (char *)pvData + cubData, std::back_inserter(request->file_data));
     return true;
 }
@@ -563,7 +565,10 @@ SteamAPICall_t	PublishWorkshopFile( const char *pchFile, const char *pchPreviewF
 SteamAPICall_t	UpdatePublishedFile( RemoteStorageUpdatePublishedFileRequest_t updatePublishedFileRequest )
 {
     PRINT_DEBUG("Steam_Remote_Storage::UpdatePublishedFile\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    RemoteStorageUpdatePublishedFileResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 bool UpdatePublishedFilePreviewFile( PublishedFileUpdateHandle_t updateHandle, const char *pchPreviewFile )

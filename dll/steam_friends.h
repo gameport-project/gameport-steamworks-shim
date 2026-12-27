@@ -373,7 +373,6 @@ const char *GetFriendPersonaNameHistory( CSteamID steamIDFriend, int iPersonaNam
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     const char *ret = "";
     if (iPersonaName == 0) ret = GetFriendPersonaName(steamIDFriend);
-    else if (iPersonaName == 1) ret = "Some Old Name";
     
     return ret;
 }
@@ -484,7 +483,10 @@ bool GetClanActivityCounts( CSteamID steamIDClan, int *pnOnline, int *pnInGame, 
 SteamAPICall_t DownloadClanActivityCounts( STEAM_ARRAY_COUNT(cClansToRequest) CSteamID *psteamIDClans, int cClansToRequest )
 {
     PRINT_DEBUG("Steam_Friends::DownloadClanActivityCounts\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    DownloadClanActivityCountsResult_t data = {};
+    data.m_bSuccess = false;
+    return answer_call(callback_results, data);
 }
 
 
@@ -679,7 +681,11 @@ STEAM_CALL_RESULT( ClanOfficerListResponse_t )
 SteamAPICall_t RequestClanOfficerList( CSteamID steamIDClan )
 {
     PRINT_DEBUG("Steam_Friends::RequestClanOfficerList\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    ClanOfficerListResponse_t data = {};
+    data.m_steamIDClan = steamIDClan;
+    data.m_bSuccess = false;
+    return answer_call(callback_results, data);
 }
 
 
@@ -733,9 +739,10 @@ EUserRestriction GetUserRestrictions_old()
 // and GetFriendRichPresenceKeyByIndex() (typically only used for debugging)
 bool SetRichPresence( const char *pchKey, const char *pchValue )
 {
-    PRINT_DEBUG("Steam_Friends::SetRichPresence %s %s\n", pchKey, pchValue ? pchValue : "NULL");
+    PRINT_DEBUG("Steam_Friends::SetRichPresence %s %s\n", pchKey ? pchKey : "NULL", pchValue ? pchValue : "NULL");
+    if (!pchKey) return false;
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    if (pchValue) {
+    if (pchValue && pchValue[0]) {
         auto prev_value = (*us.mutable_rich_presence()).find(pchKey);
         if (prev_value == (*us.mutable_rich_presence()).end() || prev_value->second != pchValue) {
             (*us.mutable_rich_presence())[pchKey] = pchValue;
@@ -896,7 +903,7 @@ SteamAPICall_t JoinClanChatRoom( CSteamID steamIDClan )
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
     JoinClanChatRoomCompletionResult_t data;
     data.m_steamIDClanChat = steamIDClan;
-    data.m_eChatRoomEnterResponse = k_EChatRoomEnterResponseSuccess;
+    data.m_eChatRoomEnterResponse = k_EChatRoomEnterResponseError; // there is no group chat here: nobody would ever answer in it
     return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
 }
 
@@ -927,6 +934,7 @@ bool SendClanChatMessage( CSteamID steamIDClanChat, const char *pchText )
 int GetClanChatMessage( CSteamID steamIDClanChat, int iMessage, void *prgchText, int cchTextMax, EChatEntryType *peChatEntryType, STEAM_OUT_STRUCT() CSteamID *psteamidChatter )
 {
     PRINT_DEBUG("Steam_Friends::GetClanChatMessage\n");
+    if (peChatEntryType) *peChatEntryType = k_EChatEntryTypeInvalid;
     return 0;
 }
 
@@ -974,6 +982,7 @@ bool ReplyToFriendMessage( CSteamID steamIDFriend, const char *pchMsgToSend )
 int GetFriendMessage( CSteamID steamIDFriend, int iMessageID, void *pvData, int cubData, EChatEntryType *peChatEntryType )
 {
     PRINT_DEBUG("Steam_Friends::GetFriendMessage\n");
+    if (peChatEntryType) *peChatEntryType = k_EChatEntryTypeInvalid;
     return 0;
 }
 
@@ -983,21 +992,32 @@ STEAM_CALL_RESULT( FriendsGetFollowerCount_t )
 SteamAPICall_t GetFollowerCount( CSteamID steamID )
 {
     PRINT_DEBUG("Steam_Friends::GetFollowerCount\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    FriendsGetFollowerCount_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_steamID = steamID;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( FriendsIsFollowing_t )
 SteamAPICall_t IsFollowing( CSteamID steamID )
 {
     PRINT_DEBUG("Steam_Friends::IsFollowing\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    FriendsIsFollowing_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_steamID = steamID;
+    return answer_call(callback_results, data);
 }
 
 STEAM_CALL_RESULT( FriendsEnumerateFollowingList_t )
 SteamAPICall_t EnumerateFollowingList( uint32 unStartIndex )
 {
     PRINT_DEBUG("Steam_Friends::EnumerateFollowingList\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    FriendsEnumerateFollowingList_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 
@@ -1045,7 +1065,11 @@ STEAM_CALL_RESULT( EquippedProfileItems_t )
 SteamAPICall_t RequestEquippedProfileItems( CSteamID steamID )
 {
     PRINT_DEBUG("Steam_Friends::RequestEquippedProfileItems\n");
-    return 0;
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    EquippedProfileItems_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_steamID = steamID;
+    return answer_call(callback_results, data);
 }
 
 bool BHasEquippedProfileItem( CSteamID steamID, ECommunityProfileItemType itemType )

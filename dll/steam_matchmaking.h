@@ -866,13 +866,10 @@ bool GetLobbyDataByIndex( CSteamID steamIDLobby, int iLobbyData, char *pchKey, i
     if (lobby && lobby->values().size() > iLobbyData && iLobbyData >= 0) {
         auto lobby_data = lobby->values().begin();
         for (int i = 0; i < iLobbyData; ++i) ++lobby_data;
-        if (cchKeyBufferSize) strncpy(pchKey, lobby_data->first.c_str(), cchKeyBufferSize - 1);
-        pchKey[cchKeyBufferSize - 1] = 0;
+        gp_text::copy(pchKey, cchKeyBufferSize, lobby_data->first.c_str());
+        gp_text::copy(pchValue, cchValueBufferSize, lobby_data->second.c_str());
 
-        if (cchValueBufferSize) strncpy(pchValue, lobby_data->second.c_str(), cchValueBufferSize - 1);
-        pchValue[cchValueBufferSize - 1] = 0;
-
-        PRINT_DEBUG("GetLobbyDataByIndex ret %s %s\n", pchKey, pchValue);
+        PRINT_DEBUG("GetLobbyDataByIndex ret %s %s\n", lobby_data->first.c_str(), lobby_data->second.c_str());
         ret = true;
     }
 

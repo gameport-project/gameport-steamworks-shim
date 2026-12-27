@@ -1045,12 +1045,20 @@ STEAMCLIENT_API void *CreateInterface( const char *pName, int *pReturnCode )
 {
     GP_PASS_ON("CreateInterface", void *(const char *, int *), pName, pReturnCode);
     PRINT_DEBUG("CreateInterface %s %p\n", pName, pReturnCode);
-    return create_client_interface(pName);
+    void *found = create_client_interface(pName);
+    if (pReturnCode) *pReturnCode = found ? 0 : 1; // what Valve's client writes
+    return found;
 }
 
 STEAMCLIENT_API void Breakpad_SteamMiniDumpInit( uint32 a, const char *b, const char *c )
 {
     GP_PASS_ON("Breakpad_SteamMiniDumpInit", void(uint32, const char *, const char *), a, b, c);
+    PRINT_DEBUG("%s\n", __FUNCTION__);
+}
+
+STEAMCLIENT_API void Breakpad_SteamSendMiniDump()
+{
+    // The one crash report call of Valve's client that was missing. It has parameters: they are not looked at.
     PRINT_DEBUG("%s\n", __FUNCTION__);
 }
 
@@ -1096,35 +1104,37 @@ STEAMCLIENT_API bool Steam_BReleaseSteamPipe( HSteamPipe hSteamPipe )
 {
     GP_PASS_ON("Steam_BReleaseSteamPipe", bool(HSteamPipe), hSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
-    return false;
+    return get_steam_client()->BReleaseSteamPipe(hSteamPipe);
 }
 
 STEAMCLIENT_API HSteamUser Steam_ConnectToGlobalUser( HSteamPipe hSteamPipe )
 {
     GP_PASS_ON("Steam_ConnectToGlobalUser", HSteamUser(HSteamPipe), hSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
-    return 0;
+    return get_steam_client()->ConnectToGlobalUser(hSteamPipe);
 }
 
 STEAMCLIENT_API HSteamUser Steam_CreateGlobalUser( HSteamPipe *phSteamPipe )
 {
     GP_PASS_ON("Steam_CreateGlobalUser", HSteamUser(HSteamPipe *), phSteamPipe);
     PRINT_DEBUG("%s\n", __FUNCTION__);
-    return 0;
+    if (!phSteamPipe) return 0;
+    if (!*phSteamPipe) *phSteamPipe = get_steam_client()->CreateSteamPipe();
+    return get_steam_client()->ConnectToGlobalUser(*phSteamPipe);
 }
 
 STEAMCLIENT_API HSteamUser Steam_CreateLocalUser( HSteamPipe *phSteamPipe, EAccountType eAccountType )
 {
     GP_PASS_ON("Steam_CreateLocalUser", HSteamUser(HSteamPipe *, EAccountType), phSteamPipe, eAccountType);
     PRINT_DEBUG("%s\n", __FUNCTION__);
-    return 0;
+    return phSteamPipe ? get_steam_client()->CreateLocalUser(phSteamPipe, eAccountType) : 0;
 }
 
 STEAMCLIENT_API HSteamPipe Steam_CreateSteamPipe()
 {
     GP_PASS_ON("Steam_CreateSteamPipe", HSteamPipe());
     PRINT_DEBUG("%s\n", __FUNCTION__);
-    return 0;
+    return get_steam_client()->CreateSteamPipe();
 }
 
 STEAMCLIENT_API bool Steam_GSBLoggedOn( void *phSteamHandle )
@@ -1259,6 +1269,7 @@ STEAMCLIENT_API void Steam_ReleaseUser( HSteamPipe hSteamPipe, HSteamUser hUser 
 {
     GP_PASS_ON("Steam_ReleaseUser", void(HSteamPipe, HSteamUser), hSteamPipe, hUser);
     PRINT_DEBUG("%s\n", __FUNCTION__);
+    get_steam_client()->ReleaseUser(hSteamPipe, hUser);
 }
 
 STEAMCLIENT_API void Steam_SetLocalIPBinding( uint32 unIP, uint16 usLocalPort )

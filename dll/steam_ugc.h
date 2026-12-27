@@ -967,7 +967,7 @@ SteamAPICall_t StartPlaytimeTracking( PublishedFileId_t *pvecPublishedFileID, ui
 {
     PRINT_DEBUG("Steam_UGC::StartPlaytimeTracking\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    StopPlaytimeTrackingResult_t data;
+    StartPlaytimeTrackingResult_t data;
     data.m_eResult = k_EResultOK;
     return callback_results->addCallResult(data.k_iCallback, &data, sizeof(data));
 }

@@ -17,6 +17,7 @@
 
 #ifndef BASE_INCLUDE
 #define BASE_INCLUDE
+#include "gp_text.h"
 
 #include "common_includes.h"
 
@@ -142,6 +143,11 @@ public:
             cb_result->callbacks.push_back(cb);
             CCallbackMgr::SetRegister(cb, cb->GetICallback());
         }
+    }
+
+    // GamePort: whether the call was made at all, answered or not. False for 0 and for one that was forgotten.
+    bool known(SteamAPICall_t api_call) {
+        return api_call && std::any_of(callresults.begin(), callresults.end(), [api_call](struct Steam_Call_Result const& item) { return item.api_call == api_call; });
     }
 
     bool exists(SteamAPICall_t api_call) {

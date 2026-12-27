@@ -19,7 +19,10 @@
 
 class Steam_Video : public ISteamVideo
 {
+    class SteamCallBacks *callbacks;
+
 public:
+    Steam_Video(class SteamCallBacks *callbacks) : callbacks(callbacks) {}
 
 	// Get a URL suitable for streaming the given Video app ID's video
 	void GetVideoURL( AppId_t unVideoAppID );

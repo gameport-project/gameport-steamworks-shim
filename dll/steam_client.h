@@ -304,7 +304,4 @@ public:
     bool IsUserLogIn();
 
     void DestroyAllInterfaces();
-
-    // The extra slot of SteamClient022 (see isteamclient022.h).
-    void *Reserved022();
 };

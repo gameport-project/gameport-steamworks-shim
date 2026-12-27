@@ -21,6 +21,11 @@
 void Steam_Video::GetVideoURL( AppId_t unVideoAppID )
 {
     PRINT_DEBUG("GetVideoURL\n");
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    GetVideoURLResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_unVideoAppID = unVideoAppID;
+    callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
 }
 
 
@@ -37,6 +42,11 @@ STEAM_CALL_BACK( GetOPFSettingsResult_t )
 void Steam_Video::GetOPFSettings( AppId_t unVideoAppID )
 {
     PRINT_DEBUG("GetOPFSettings\n");
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    GetOPFSettingsResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_unVideoAppID = unVideoAppID;
+    callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
 }
 
 bool Steam_Video::GetOPFStringForApp( AppId_t unVideoAppID, char *pchBuffer, int32 *pnBufferSize )

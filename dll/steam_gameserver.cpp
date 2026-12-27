@@ -16,15 +16,17 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "steam_gameserver.h"
+#include "gp_text.h"
 
 #define SEND_SERVER_RATE 5.0
 
-Steam_GameServer::Steam_GameServer(class Settings *settings, class Networking *network, class SteamCallBacks *callbacks)
+Steam_GameServer::Steam_GameServer(class Settings *settings, class Networking *network, class SteamCallResults *callback_results, class SteamCallBacks *callbacks)
 {
     this->network = network;
     this->settings = settings;
     server_data.set_id(settings->get_local_steam_id().ConvertToUint64());
     this->callbacks = callbacks;
+    this->callback_results = callback_results;
     ticket_manager = new Auth_Ticket_Manager(settings, network, callbacks);
 }
 
@@ -78,7 +80,7 @@ void Steam_GameServer::SetProduct( const char *pszProduct )
 {
     PRINT_DEBUG("SetProduct\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_product(pszProduct);
+    server_data.set_product(gp_text::or_empty(pszProduct));
 }
 
 
@@ -88,7 +90,7 @@ void Steam_GameServer::SetGameDescription( const char *pszGameDescription )
 {
     PRINT_DEBUG("SetGameDescription\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_game_description(pszGameDescription);
+    server_data.set_game_description(gp_text::or_empty(pszGameDescription));
 }
 
 
@@ -100,7 +102,7 @@ void Steam_GameServer::SetModDir( const char *pszModDir )
 {
     PRINT_DEBUG("SetModDir\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_mod_dir(pszModDir);
+    server_data.set_mod_dir(gp_text::or_empty(pszModDir));
 }
 
 
@@ -235,7 +237,7 @@ void Steam_GameServer::SetServerName( const char *pszServerName )
 {
     PRINT_DEBUG("SetServerName\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_server_name(pszServerName);
+    server_data.set_server_name(gp_text::or_empty(pszServerName));
 }
 
 
@@ -246,7 +248,7 @@ void Steam_GameServer::SetMapName( const char *pszMapName )
 {
     PRINT_DEBUG("SetMapName\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_map_name(pszMapName);
+    server_data.set_map_name(gp_text::or_empty(pszMapName));
 }
 
 
@@ -276,7 +278,7 @@ void Steam_GameServer::SetSpectatorServerName( const char *pszSpectatorServerNam
 {
     PRINT_DEBUG("SetSpectatorServerName\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_spectator_server_name(pszSpectatorServerName);
+    server_data.set_spectator_server_name(gp_text::or_empty(pszSpectatorServerName));
 }
 
 
@@ -294,7 +296,7 @@ void Steam_GameServer::SetKeyValue( const char *pKey, const char *pValue )
 {
     PRINT_DEBUG("SetKeyValue %s %s\n", pKey, pValue);
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    (*server_data.mutable_values())[std::string(pKey)] = std::string(pValue);
+    (*server_data.mutable_values())[gp_text::or_empty(pKey)] = gp_text::or_empty(pValue);
 }
 
 
@@ -306,7 +308,7 @@ void Steam_GameServer::SetGameTags( const char *pchGameTags )
 {
     PRINT_DEBUG("SetGameTags\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_tags(pchGameTags);
+    server_data.set_tags(gp_text::or_empty(pchGameTags));
 }
 
 
@@ -320,7 +322,7 @@ void Steam_GameServer::SetGameData( const char *pchGameData )
 {
     PRINT_DEBUG("SetGameData\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_gamedata(pchGameData);
+    server_data.set_gamedata(gp_text::or_empty(pchGameData));
 }
 
 
@@ -329,7 +331,7 @@ void Steam_GameServer::SetRegion( const char *pszRegion )
 {
     PRINT_DEBUG("SetRegion\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    server_data.set_region(pszRegion);
+    server_data.set_region(gp_text::or_empty(pszRegion));
 }
 
 
@@ -421,10 +423,14 @@ bool Steam_GameServer::BSetServerType( uint32 unServerFlags, uint32 unGameIP, ui
     server_data.set_query_port(usQueryPort);
     server_data.set_spectator_port(unSpectatorPort);
 
-    std::string version(pchVersion);
+    std::string version(gp_text::or_empty(pchVersion));
     version.erase(std::remove(version.begin(), version.end(), ' '), version.end());
     version.erase(std::remove(version.begin(), version.end(), '.'), version.end());
-    server_data.set_version(stoi(version));
+    try {
+        server_data.set_version(std::stoi(version));
+    } catch (...) {
+        server_data.set_version(0); // a version that is not a number, as InitGameServer does
+    }
     flags = unServerFlags;
 
     //TODO?
@@ -447,9 +453,9 @@ void Steam_GameServer::UpdateServerStatus( int cPlayers, int cPlayersMax, int cB
     server_data.set_num_players(cPlayers);
     server_data.set_max_player_count(cPlayersMax);
     server_data.set_bot_player_count(cBotPlayers);
-    server_data.set_server_name(pchServerName);
-    server_data.set_spectator_server_name(pSpectatorServerName);
-    server_data.set_map_name(pchMapName);
+    server_data.set_server_name(gp_text::or_empty(pchServerName));
+    server_data.set_spectator_server_name(gp_text::or_empty(pSpectatorServerName));
+    server_data.set_map_name(gp_text::or_empty(pchMapName));
 }
 
 // This can be called if spectator goes away or comes back (passing 0 means there is no spectator server now).
@@ -542,7 +548,7 @@ bool Steam_GameServer::RequestUserGroupStatus( CSteamID steamIDUser, CSteamID st
 {
     PRINT_DEBUG("RequestUserGroupStatus\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    return true;
+    return false; // nobody to ask, and no answer would come
 }
 
 
@@ -559,7 +565,9 @@ SteamAPICall_t Steam_GameServer::GetServerReputation()
 {
     PRINT_DEBUG("GetServerReputation\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    return 0;
+    GSReputation_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 
@@ -688,7 +696,9 @@ SteamAPICall_t Steam_GameServer::AssociateWithClan( CSteamID steamIDClan )
 {
     PRINT_DEBUG("AssociateWithClan\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    return 0;
+    AssociateWithClanResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    return answer_call(callback_results, data);
 }
 
 
@@ -698,7 +708,10 @@ SteamAPICall_t Steam_GameServer::ComputeNewPlayerCompatibility( CSteamID steamID
 {
     PRINT_DEBUG("ComputeNewPlayerCompatibility\n");
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
-    return 0;
+    ComputeNewPlayerCompatibilityResult_t data = {};
+    data.m_eResult = k_EResultFail;
+    data.m_SteamIDCandidate = steamIDNewPlayer;
+    return answer_call(callback_results, data);
 }
 
 void Steam_GameServer::RunCallbacks()

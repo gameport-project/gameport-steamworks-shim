@@ -29,11 +29,22 @@ ScreenshotHandle Steam_Screenshots::create_screenshot_handle()
     return handle++;
 }
 
+// The game is told that its picture is in the library: some save or share it only then.
+void Steam_Screenshots::announce(ScreenshotHandle handle)
+{
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    ScreenshotReady_t data = {};
+    data.m_hLocal = handle;
+    data.m_eResult = k_EResultOK;
+    callbacks->addCBResult(data.k_iCallback, &data, sizeof(data));
+}
+
 // Writes a screenshot to the user's screenshot library given the raw image data, which must be in RGB format.
 // The return value is a handle that is valid for the duration of the game process and can be used to apply tags.
 ScreenshotHandle Steam_Screenshots::WriteScreenshot( void *pubRGB, uint32 cubRGB, int nWidth, int nHeight )
 {
     PRINT_DEBUG("WriteScreenshot\n");
+    if (!pubRGB || nWidth <= 0 || nHeight <= 0 || cubRGB < (uint64)nWidth * (uint64)nHeight * 3) return INVALID_SCREENSHOT_HANDLE;
     
     char buff[128];
     auto now = std::chrono::system_clock::now();
@@ -50,6 +61,7 @@ ScreenshotHandle Steam_Screenshots::WriteScreenshot( void *pubRGB, uint32 cubRGB
     auto& infos = _screenshots[handle];
     infos.screenshot_name = buff;
 
+    announce(handle);
     return handle;
 }
 
@@ -84,6 +96,7 @@ ScreenshotHandle Steam_Screenshots::AddScreenshotToLibrary( const char *pchFilen
     auto& infos = _screenshots[handle];
     infos.screenshot_name = buff;
 
+    announce(handle);
     return handle;
 }
 
@@ -124,6 +137,7 @@ bool Steam_Screenshots::SetLocation( ScreenshotHandle hScreenshot, const char *p
     if (it == _screenshots.end())
         return false;
 
+    if (!pchLocation) return false;
     it->second.metadatas["locations"].push_back(pchLocation);
     local_storage->write_json_file(Local_Storage::screenshots_folder, it->second.screenshot_name + ".json", it->second.metadatas);
 
