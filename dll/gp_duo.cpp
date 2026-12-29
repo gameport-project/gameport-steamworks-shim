@@ -34,7 +34,7 @@ using std::chrono::seconds;
 // Where the methods used here are in the client of the build the hook accepts (it checks the file before: another build never comes here). Read from the client itself, whose
 // own code names each method: see tools/steam-host/README.md before changing the build.
 constexpr int ENGINE_GET_USER = 8, ENGINE_GET_FRIENDS = 13, ENGINE_GET_UTILS = 14, ENGINE_RUN_FRAME = 19;
-constexpr int USER_LOG_ON = 1, USER_LOG_OFF = 3, USER_LOGGED_ON = 4, USER_STEAM_ID = 10, USER_SET_LOGIN_TOKEN = 56, USER_IS_SUBSCRIBED_APP = 181;
+constexpr int USER_LOG_ON = 1, USER_LOG_OFF = 3, USER_LOGGED_ON = 4, USER_STEAM_ID = 10, USER_SET_LOGIN_TOKEN = 56, USER_IS_SUBSCRIBED_APP = 181, USER_SUBSCRIBED_APPS = 182;
 constexpr int FRIENDS_SET_STATE = 5, FRIENDS_ONLINE = 1;
 constexpr int UTILS_SET_APP = 18;
 // The client itself is made while its library loads, before anything can be kept from it, and it writes there the number of the game it read in the environment. Where it is, in the library
@@ -48,8 +48,9 @@ constexpr int CONNECTED = 101, CONNECT_FAILED = 102, DISCONNECTED = 103;
 // How long the first online call of the game waits: up to this after the client was announced, and never longer than that in the call itself. Android offers to close an application whose
 // main thread is held for 5 seconds.
 constexpr int READY_WITHIN_SECONDS = 15, CALL_WAITS_SECONDS = 4;
-// The licences come a moment after the sign-in.
-constexpr int LICENCE_SECONDS = 4;
+// The list of the account's games comes after the sign-in, empty until then: a few seconds, more on a first start. It is waited for this long, and a list that came without the game is given
+// this long to change before that is believed.
+constexpr int LICENCE_SECONDS = 25, LIST_SETTLES_SECONDS = 5;
 // A silence shorter than this says nothing of Steam. A game stops waiting before that: the client is then listened to aside until it is known, and signed out.
 constexpr int SILENCE_SECONDS = 10;
 // The requests to join another player that are kept until the game asks for its messages.
@@ -297,6 +298,10 @@ const char *run(Order &order)
     gameport_trace("official Steam client: signing in, %.1f s after the game's start", since_announced());
 
     int refused = 0, lost = 0;
+    uint32_t games = 0;
+    bool in = false;
+    auto signed_in_at = Clock::time_point(), changed_at = Clock::time_point();
+    static uint32_t apps[16384];
     auto look = [&]() {
         method<void (*)(void *)>(engine, ENGINE_RUN_FRAME)(engine);
         gp_duo::Message callback;
@@ -316,11 +321,10 @@ const char *run(Order &order)
         }
     };
 
-    auto signed_in_at = Clock::time_point();
-    bool in = false;
     const char *wrong = nullptr;
     auto counted = Clock::now();
-    while (!stop && !(unwanted && (in || refused || Clock::now() - asked_at >= seconds(SILENCE_SECONDS)))) {
+    // A game that stopped waiting does not stop a signed-in client before the list came: the client keeps what it read of it, and the next start is faster.
+    while (!stop && !(unwanted && (state == READY || (!in && (refused || Clock::now() - asked_at >= seconds(SILENCE_SECONDS)))))) {
         look();
         if (state == COMING) {
             if (!in && refused) {
@@ -344,6 +348,15 @@ const char *run(Order &order)
                     wrong = "it is signed in with another account";
                     break;
                 }
+                // An empty list is one that has not come. Only that it came is written, never how many games there are, nor which.
+                const uint32_t now_games = method<uint32_t (*)(void *, uint32_t *, uint32_t, bool)>(client_user, USER_SUBSCRIBED_APPS)(client_user, apps, sizeof apps / sizeof *apps, false);
+                if (now_games != games) {
+                    games = now_games;
+                    changed_at = Clock::now();
+                    gameport_trace("official Steam client: the account's games are listed %.1f s after the sign-in, this one %s", std::chrono::duration<double>(changed_at - signed_in_at).count(),
+                        owned ? "among them" : "not among them");
+                }
+                if (owned && unwanted) break;
                 if (owned) {
                     account = signed_in;
                     std::lock_guard<std::mutex> hold(lock);
@@ -360,9 +373,13 @@ const char *run(Order &order)
                         keep_request({1, GameLobbyJoinRequested_t::k_iCallback, (uint8_t *)&asked, sizeof asked});
                     }
 #endif
-                } else if (Clock::now() - signed_in_at > seconds(LICENCE_SECONDS)) {
+                } else if (games && Clock::now() - changed_at > seconds(LIST_SETTLES_SECONDS)) {
                     failure = NOT_LISTED;
                     wrong = "Steam does not list the game among those of the account";
+                    break;
+                } else if (!games && Clock::now() - signed_in_at > seconds(LICENCE_SECONDS)) {
+                    failure = NO_ANSWER;
+                    wrong = "Steam did not give the list of the account's games";
                     break;
                 }
             }

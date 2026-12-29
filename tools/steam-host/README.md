@@ -18,6 +18,8 @@ of the account. The work is in [dll/gp_duo.cpp](../../dll/gp_duo.cpp).
 - Steam's invite window (`ActivateGameOverlayInviteDialog`) opens on neither side: it belongs to the overlay, a program Android does not
   have.
 - The client is refused when it is signed in with another account than the one the game was made for.
+- The list of the account's games comes a few seconds after the sign-in, and is empty until then: the game is only said to be
+  missing from a list that came. A list that never comes is a silence of Steam.
 - The client is never told that the game runs: GamePort alone declares the game played, and asks for the tickets.
 - One build only. It is called by the places its functions have, so the file is checked by its SHA-256 before it is loaded
   (`OfficialClientBuild` in the hook of GamePort).
