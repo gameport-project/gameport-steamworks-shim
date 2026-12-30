@@ -56,4 +56,10 @@ while IFS= read -r lib; do ABSL_LIBS+=("$lib"); done < <(find "$PB/_deps/absl-bu
   -llog -landroid -lm -ldl
 
 echo "shim linked OK"
+
+# The keys of Valve's client, served from one of the system's (android/thread_keys): global, so that it answers for what is loaded after it.
+"$CXX" -shared -static-libstdc++ -fPIC -O2 -std=c++17 -fvisibility=hidden -g0 -ffile-prefix-map="$SRC=gameport-steamworks-shim" \
+  -Wl,--no-undefined -Wl,-z,global -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384 -Wl,-soname,libgameport_keys.so -o "$OUT/libgameport_keys.so" \
+  "$SRC/android/thread_keys/gp_thread_keys.cpp" -ldl
+echo "keys library linked OK"
 nm -D "$OUT/libsteamclient.so" | grep -w CreateInterface

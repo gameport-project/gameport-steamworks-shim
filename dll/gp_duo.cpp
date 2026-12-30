@@ -246,6 +246,9 @@ const char *run(Order &order)
     told_home = order.home;
     told_certificates = order.certificates;
 
+    // Valve's client takes about twenty of the process's per-thread keys, which leaves a game short of them: it is served from one (android/thread_keys). Loaded first, so that
+    // the client's demands come to it. A game patched without it runs as before.
+    if (!dlopen("libgameport_keys.so", RTLD_NOW)) gameport_trace("official Steam client: its thread keys are not shared");
     void *library = dlopen((order.folder + "/libsteamclient.so").c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!library) {
         gameport_trace("official Steam client: %s", dlerror());
